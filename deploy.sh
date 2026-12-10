@@ -102,6 +102,10 @@ rsync -az --delete -e "ssh ${SSH_OPTS[*]}" \
   --exclude '.DS_Store' \
   ./ "$DEPLOY_SSH:$DEPLOY_PATH/"
 echo "  ✔ fichiers envoyés"
+# Numéro de version dans l'adresse de la feuille de style : impossible de recevoir l'ancienne (cache, Cloudflare).
+VERSION="$(git rev-parse --short HEAD 2>/dev/null || echo x)-$(date +%s)"
+remote "sed -i 's/?v=[A-Za-z0-9-]*\"/?v=$VERSION\"/g' '$DEPLOY_PATH/public/index.html'"
+echo "  ✔ version $VERSION"
 
 echo "▶ Configuration (config.php)"
 # Chaîne PHP entre apostrophes : on échappe \ et '.
