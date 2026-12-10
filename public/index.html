@@ -18,6 +18,25 @@
     <div id="app"><div class="screen"><div class="stage"><div class="spinner"></div></div></div></div>
     <div id="toast" role="status" aria-live="polite"></div>
     <noscript>On joue ! a besoin de JavaScript.</noscript>
+    <script>
+      // Diagnostic : si l'appli ne démarre pas, on affiche pourquoi au lieu d'un rond qui tourne sans fin.
+      window.__onjoueErreurs = [];
+      addEventListener('error', function (e) {
+        var t = e.target;
+        __onjoueErreurs.push(t && (t.src || t.href) ? 'Fichier non chargé : ' + (t.src || t.href) : (e.message || 'erreur inconnue') + (e.filename ? ' (' + e.filename.split('/').pop() + ':' + e.lineno + ')' : ''));
+      }, true);
+      addEventListener('unhandledrejection', function (e) { __onjoueErreurs.push(String((e.reason && e.reason.message) || e.reason)); });
+      setTimeout(function () {
+        if (window.__onjoueDemarre) return;
+        var d = document.getElementById('app');
+        var liste = __onjoueErreurs.length ? __onjoueErreurs.join('\n') : 'Aucune erreur signalée par le navigateur (fichiers trop lents à charger ?).';
+        d.innerHTML = '<div class="screen"><div class="stage"><div class="title">L’appli n’arrive pas à démarrer.</div>' +
+          '<p class="lead">Envoie une photo de cet écran à la personne qui gère le site.</p>' +
+          '<pre style="white-space:pre-wrap;text-align:left;max-width:90vw;background:#fff;padding:12px;border-radius:12px"></pre>' +
+          '<button class="btn primary" onclick="location.reload()">Réessayer</button></div></div>';
+        d.querySelector('pre').textContent = liste + '\n\nPage : ' + location.href + '\nNavigateur : ' + navigator.userAgent;
+      }, 8000);
+    </script>
     <script type="module" src="js/app.js?v=dev"></script>
   </body>
 </html>

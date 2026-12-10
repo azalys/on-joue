@@ -168,6 +168,23 @@ fi
 
 if [ -n "${SITE_URL:-}" ] && command -v curl >/dev/null 2>&1; then
   echo "▶ Vérification de $SITE_URL"
+  # La page annonce-t-elle la nouvelle version, et chaque fichier JavaScript se charge-t-il ?
+  PAGE="$(curl -fsS --max-time 15 "${SITE_URL%/}/?t=$RANDOM" 2>/dev/null || true)"
+  if [[ "$PAGE" == *"app.js?v=$VERSION"* ]]; then
+    echo "  ✔ la page annonce la version $VERSION"
+  else
+    echo "  ❌ la page reçue n'annonce pas la version $VERSION (ancienne page en cache ? Cloudflare : Caching > Purge Everything)"
+    echo "     version annoncée : $(printf '%s' "$PAGE" | grep -o 'app\.js?v=[^\"]*' | head -1)"
+  fi
+  BAD=0
+  for f in $(remote "cd '$DEPLOY_PATH/public' && find js -name '*.js'"); do
+    INFO="$(curl -sS --max-time 15 -o /dev/null -w '%{http_code} %{content_type}' "${SITE_URL%/}/$f?v=$VERSION" 2>&1 || true)"
+    if [[ "$INFO" != 200\ *javascript* ]]; then
+      echo "  ❌ $f : $INFO"
+      BAD=1
+    fi
+  done
+  [ "$BAD" = 0 ] && echo "  ✔ les fichiers JavaScript se chargent (code 200, type JavaScript)"
   # Fichier témoin : on vérifie que le site sert bien le dossier qu'on vient d'envoyer.
   TOKEN="$(date +%s)-$RANDOM"
   remote "echo '$TOKEN' > '$DEPLOY_PATH/public/deploy-check.txt'"

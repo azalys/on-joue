@@ -224,6 +224,7 @@ const routes = [
 
 let cleanup = null;
 function route() {
+  window.__onjoueDemarre = true; // l'appli a bien démarré (voir le diagnostic dans index.html)
   cleanup?.();
   cleanup = null;
   document.querySelectorAll('.modal-back').forEach((m) => m.remove());
