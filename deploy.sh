@@ -162,10 +162,23 @@ fi
 
 if [ -n "${SITE_URL:-}" ] && command -v curl >/dev/null 2>&1; then
   echo "▶ Vérification de $SITE_URL"
-  if curl -fsS --max-time 15 "${SITE_URL%/}/api.php?r=%2Ftime" >/dev/null; then
-    echo "  ✔ le site répond"
+  # Fichier témoin : on vérifie que le site sert bien le dossier qu'on vient d'envoyer.
+  TOKEN="$(date +%s)-$RANDOM"
+  remote "echo '$TOKEN' > '$DEPLOY_PATH/public/deploy-check.txt'"
+  SEEN="$(curl -fsS --max-time 15 "${SITE_URL%/}/deploy-check.txt?t=$TOKEN" 2>/dev/null || true)"
+  remote "rm -f '$DEPLOY_PATH/public/deploy-check.txt'"
+  if [ "$SEEN" = "$TOKEN" ]; then
+    if curl -fsS --max-time 15 "${SITE_URL%/}/api.php?r=%2Ftime" >/dev/null 2>&1; then
+      echo "  ✔ le site sert bien les fichiers envoyés et PHP répond"
+    else
+      echo "  ⚠ le site sert bien ce dossier, mais PHP ne répond pas : vérifie que le site est de type PHP (8.1 ou plus) dans l'admin alwaysdata."
+    fi
   else
-    echo "  ⚠ le site ne répond pas encore : vérifie dans l'admin alwaysdata que le site pointe vers $DEPLOY_PATH/public"
+    echo "  ❌ $SITE_URL ne sert PAS le dossier où les fichiers viennent d'être envoyés ($DEPLOY_PATH/public)."
+    echo "     Deux solutions :"
+    echo "     - dans l'admin alwaysdata (Web > Sites), mettre le répertoire racine du site sur /$DEPLOY_PATH/public/"
+    echo "     - ou changer DEPLOY_PATH dans deploy.env pour le dossier que le site utilise (sans le /public final)."
+    exit 1
   fi
 fi
 
