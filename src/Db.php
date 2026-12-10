@@ -6,9 +6,12 @@ namespace OnJoue;
 final class Db
 {
     private const SCHEMA = <<<'SQL'
+-- Une famille = un compte : identifiant unique + code secret (haché). Tout le reste lui est rattaché.
 CREATE TABLE IF NOT EXISTS families (
-  id INTEGER PRIMARY KEY,
+  id {AUTO_ID},
   name TEXT NOT NULL,
+  login TEXT,
+  code_hash TEXT,
   created_at {BIGINT} NOT NULL
 );
 
@@ -70,7 +73,22 @@ CREATE TABLE IF NOT EXISTS capsule_entries (
   seq {BIGINT} NOT NULL DEFAULT 0,
   created_at {BIGINT} NOT NULL
 );
+
+-- Essais ratés (connexion, codes de partie) pour freiner les essais au hasard.
+CREATE TABLE IF NOT EXISTS login_attempts (
+  id {AUTO_ID},
+  attempt_key TEXT NOT NULL,
+  at {BIGINT} NOT NULL
+);
+CREATE INDEX IF NOT EXISTS login_attempts_key ON login_attempts(attempt_key, at);
+
+CREATE TABLE IF NOT EXISTS onjoue_schema (
+  version INTEGER NOT NULL
+);
 SQL;
+
+    /** Version du schéma : à augmenter quand on ajoute une migration dans install(). */
+    private const VERSION = 2;
 
     /**
      * Connexion selon la configuration : SQLite (par défaut, aucun serveur à installer)
@@ -118,13 +136,15 @@ SQL;
 
     private static function install(\PDO $pdo): void
     {
-        $pg = self::isPg($pdo);
-        $exists = $pg
-            ? $pdo->query("SELECT to_regclass('capsule_entries') IS NOT NULL AS ok")->fetchColumn()
-            : $pdo->query("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'capsule_entries'")->fetchColumn();
-        if ($exists && $exists !== 'f') {
+        try {
+            $version = (int) $pdo->query('SELECT MAX(version) FROM onjoue_schema')->fetchColumn();
+        } catch (\PDOException $e) {
+            $version = 0;
+        }
+        if ($version >= self::VERSION) {
             return;
         }
+        $pg = self::isPg($pdo);
         $sql = strtr(self::SCHEMA, [
             '{BIGINT}' => $pg ? 'BIGINT' : 'INTEGER',
             '{AUTO_ID}' => $pg ? 'BIGSERIAL PRIMARY KEY' : 'INTEGER PRIMARY KEY AUTOINCREMENT',
@@ -134,12 +154,41 @@ SQL;
             foreach (array_filter(array_map('trim', explode(';', preg_replace('/^--.*$/m', '', $sql)))) as $statement) {
                 $pdo->exec($statement);
             }
-            $pdo->prepare('INSERT INTO families (id, name, created_at) VALUES (1, ?, ?) ON CONFLICT (id) DO NOTHING')->execute(['Ma famille', Clock::now()]);
+            // Migration v1 -> v2 : comptes famille sur une base créée avant leur arrivée.
+            $columns = $pg
+                ? array_column($pdo->query("SELECT column_name AS name FROM information_schema.columns WHERE table_name = 'families'")->fetchAll(), 'name')
+                : array_column($pdo->query('PRAGMA table_info(families)')->fetchAll(), 'name');
+            if (!in_array('login', $columns, true)) $pdo->exec('ALTER TABLE families ADD COLUMN login TEXT');
+            if (!in_array('code_hash', $columns, true)) $pdo->exec('ALTER TABLE families ADD COLUMN code_hash TEXT');
+            $pdo->exec('CREATE UNIQUE INDEX IF NOT EXISTS families_login ON families(login)');
+            if ($pg) {
+                // Les bases v1 avaient un id de famille sans numérotation automatique.
+                $default = $pdo->query("SELECT column_default FROM information_schema.columns WHERE table_name = 'families' AND column_name = 'id'")->fetchColumn();
+                if ($default === null || $default === false) {
+                    $pdo->exec('CREATE SEQUENCE IF NOT EXISTS families_id_seq OWNED BY families.id');
+                    $pdo->exec("SELECT setval('families_id_seq', GREATEST((SELECT COALESCE(MAX(id), 0) FROM families), 1))");
+                    $pdo->exec("ALTER TABLE families ALTER COLUMN id SET DEFAULT nextval('families_id_seq')");
+                }
+            }
+            $pdo->exec('DELETE FROM onjoue_schema');
+            $pdo->prepare('INSERT INTO onjoue_schema (version) VALUES (?)')->execute([self::VERSION]);
             $pdo->commit();
         } catch (\Throwable $e) {
             $pdo->rollBack();
             throw $e;
         }
+    }
+
+    /** Insère une ligne et renvoie son identifiant numérique (SQLite et PostgreSQL). */
+    public static function insertId(\PDO $pdo, string $sql, array $params): int
+    {
+        if (self::isPg($pdo)) {
+            $st = $pdo->prepare($sql . ' RETURNING id');
+            $st->execute($params);
+            return (int) $st->fetchColumn();
+        }
+        $pdo->prepare($sql)->execute($params);
+        return (int) $pdo->lastInsertId();
     }
 
     /**

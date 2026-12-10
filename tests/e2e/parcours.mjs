@@ -1,6 +1,6 @@
 // Parcours complet dans un vrai navigateur : tablette (paysage) + téléphone (portrait).
 // Lancement : node tests/e2e/parcours.mjs   (nécessite PHP 8.1+, Node, Playwright et Chromium)
-// Le serveur PHP intégré est démarré avec un code familial pour tester aussi l'accès protégé.
+// Le serveur PHP intégré est démarré avec un code d'inscription ; deux familles vérifient qu'elles ne se voient pas.
 // Captures d'écran : tests/e2e/captures/ (ou dossier indiqué par E2E_SHOTS)
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -27,7 +27,8 @@ const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'onjoue-e2e-'));
 const PORT = 3400 + Math.floor(Math.random() * 400);
 const BASE = `http://127.0.0.1:${PORT}`;
 const DEMO_SECONDS = 4;
-const FAMILY_CODE = 'Soleil';
+const SIGNUP_CODE = 'Bienvenue';
+const FAMILY = { name: 'Les Martin', login: 'martin', code: 'tarte-aux-pommes' };
 
 async function startServer() {
   const proc = spawn(process.env.PHP ?? 'php', ['-S', `127.0.0.1:${PORT}`, '-t', 'public'], {
@@ -37,7 +38,7 @@ async function startServer() {
       PHP_CLI_SERVER_WORKERS: '4',
       ONJOUE_DATA_DIR: dataDir,
       ONJOUE_DEMO_CAPSULE_SECONDS: String(DEMO_SECONDS),
-      ONJOUE_ACCESS_CODE: FAMILY_CODE,
+      ONJOUE_SIGNUP_CODE: SIGNUP_CODE,
     },
     stdio: ['ignore', 'ignore', 'pipe'],
     detached: true, // groupe de processus : on arrête aussi les workers PHP
@@ -75,14 +76,17 @@ let familyCookie = '';
 const call = (p, init = {}) => fetch(apiUrl(p), { ...init, headers: { ...(init.headers ?? {}), cookie: familyCookie } });
 const getJson = async (p) => (await call(p)).json();
 assert.equal((await fetch(apiUrl('/parties'))).status, 401, 'sans code familial, la liste des parties est refusée');
-const login = await fetch(apiUrl('/auth'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: FAMILY_CODE }) });
-familyCookie = login.headers.get('set-cookie').split(';')[0];
+const signupFamily = async (f) => {
+  const r = await fetch(apiUrl('/auth/signup'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...f, signupCode: SIGNUP_CODE }) });
+  assert.equal(r.status, 200, `inscription ${f.login}`);
+  return r.headers.get('set-cookie').split(';')[0];
+};
 
 const browser = await chromium.launch();
 const errors = [];
 function watch(page, name) {
   page.on('pageerror', (e) => errors.push(`[${name}] ${e.message}`));
-  page.on('console', (m) => m.type() === 'error' && !/\b(401|403)\b/.test(m.text()) && errors.push(`[${name}] ${m.text()}`));
+  page.on('console', (m) => m.type() === 'error' && !/\b(401|403|404)\b/.test(m.text()) && errors.push(`[${name}] ${m.text()}`));
   return page;
 }
 const tabletCtx = await browser.newContext({ viewport: { width: 1180, height: 820 }, hasTouch: true });
@@ -105,14 +109,22 @@ try {
   // ---------- création de la partie ----------
   step('Création de la partie sur la tablette');
   await tablet.goto(BASE);
-  await see(tablet, 'Code familial');
-  await shot(tablet, 'code-familial');
-  await tablet.locator('input.code').fill('mauvais');
-  await tap(tablet, /Entrer/);
-  await see(tablet, 'Ce n’est pas le bon code');
-  await tablet.locator('input.code').fill(FAMILY_CODE.toLowerCase());
-  await tap(tablet, /Entrer/);
+  await see(tablet, 'Connexion de la famille');
+  await tap(tablet, /Créer ma famille/);
+  await tablet.getByPlaceholder(/Nom affiché/).fill(FAMILY.name);
+  await tablet.getByPlaceholder(/Identifiant/).fill(FAMILY.login);
+  await tablet.getByPlaceholder(/Code secret \(6/).fill(FAMILY.code);
+  await tablet.getByPlaceholder(/encore une fois/).fill(FAMILY.code);
+  await tablet.getByPlaceholder(/Code d’inscription/).fill('faux');
+  await shot(tablet, 'creer-famille');
+  await tap(tablet, /Créer ma famille ➜/);
+  await see(tablet, 'Le code d’inscription n’est pas le bon');
+  await tablet.getByPlaceholder(/Code d’inscription/).fill(SIGNUP_CODE.toLowerCase());
+  await tap(tablet, /Créer ma famille ➜/);
   await see(tablet, 'Reprendre une partie');
+  await see(tablet, FAMILY.name);
+  const ck = (await tabletCtx.cookies()).find((c) => c.name === 'onjoue_famille');
+  familyCookie = `${ck.name}=${ck.value}`;
   await shot(tablet, 'accueil-tablette');
   await tap(tablet, /Nouvelle partie/);
   await tap(tablet, '3 joueurs');
@@ -132,7 +144,7 @@ try {
   // ---------- un téléphone rejoint avec le code ----------
   step(`Noé rejoint la partie ${code} avec son téléphone`);
   await phone.goto(BASE);
-  await see(phone, 'Tu veux juste jouer sur ton téléphone ?');
+  await see(phone, 'Tu veux juste jouer sur ton téléphone ?'); // pas de compte sur le téléphone
   await shot(phone, 'accueil-telephone');
   await tap(phone, /Rejoindre une partie/);
   await phone.locator('input.code').fill(code.toLowerCase());
@@ -361,13 +373,36 @@ try {
   assert.ok(Math.abs(fam.opensAtPreview - expected.getTime()) < 5000);
 
   // ---------- capsule et accueil sur téléphone ----------
-  // Sur un téléphone sans code familial, la capsule demande le code puis y revient.
+  // Sur un téléphone, la capsule demande de se connecter à la famille puis y revient.
   await phone.goto(`${BASE}/#/capsule`);
-  await see(phone, 'Code familial');
-  await phone.locator('input.code').fill(FAMILY_CODE);
+  await see(phone, 'Connexion de la famille');
+  await phone.getByPlaceholder(/Identifiant/).fill(FAMILY.login);
+  await phone.getByPlaceholder('Code secret').fill('mauvais code');
+  await tap(phone, /Entrer/);
+  await see(phone, 'Identifiant ou code secret incorrect');
+  await phone.getByPlaceholder('Code secret').fill(FAMILY.code);
   await tap(phone, /Entrer/);
   await see(phone, 'Ajouter un souvenir');
   await shot(phone, 'capsule-telephone');
+
+  // ---------- une autre famille ne voit rien ----------
+  step('Une autre famille ne voit ni les parties ni la capsule des Martin');
+  const otherCookie = await signupFamily({ name: 'Les Durand', login: 'durand', code: 'gateau-chocolat' });
+  const asOther = (p, init = {}) => fetch(apiUrl(p), { ...init, headers: { ...(init.headers ?? {}), cookie: otherCookie } });
+  assert.deepEqual(await (await asOther('/parties')).json(), [], 'liste vide pour les Durand');
+  assert.equal((await asOther(`/parties/${totals[0].id}`)).status, 404);
+  assert.equal((await asOther(`/parties/${totals[0].id}/command`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"type":"menu"}' })).status, 404);
+  assert.equal((await asOther(`/capsules/${demo.capsule.id}/content`)).status, 404, 'capsule des Martin introuvable');
+  assert.equal((await (await asOther('/capsule?demo=1')).json()).archive.length, 0, 'capsule de démo propre aux Durand');
+  const otherCtx = await browser.newContext({ viewport: { width: 1180, height: 820 } });
+  await otherCtx.addCookies([{ name: otherCookie.split('=')[0], value: otherCookie.split('=')[1], url: BASE }]);
+  const other = watch(await otherCtx.newPage(), 'autre famille');
+  await other.goto(BASE);
+  await see(other, 'Les Durand');
+  await see(other, 'Aucune partie pour l’instant');
+  await shot(other, 'autre-famille-vide');
+  await other.goto(`${BASE}/#/partie/${totals[0].id}`);
+  await see(other, 'Cette partie n’existe plus');
 
   // Sauvegarde : un redémarrage complet du serveur conserve la partie.
   step('Persistance après redémarrage du serveur');

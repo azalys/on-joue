@@ -18,7 +18,7 @@ export async function api(method, url, body) {
     throw Object.assign(new Error('Pas de connexion avec le serveur.'), { status: 0 });
   }
   const data = await res.json().catch(() => ({}));
-  if (res.status === 401 && data.needCode) window.dispatchEvent(new CustomEvent('onjoue:needcode'));
+  if (res.status === 401 && data.needFamily) window.dispatchEvent(new CustomEvent('onjoue:needfamily'));
   if (!res.ok) throw Object.assign(new Error(data.error || 'Oups, une erreur est survenue.'), { status: res.status, data });
   return data;
 }

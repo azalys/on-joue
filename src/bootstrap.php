@@ -19,6 +19,7 @@ require_once __DIR__ . '/Games/Dessin.php';
 require_once __DIR__ . '/Games/Plateau.php';
 require_once __DIR__ . '/Games/Trente.php';
 require_once __DIR__ . '/Games/Registry.php';
+require_once __DIR__ . '/Families.php';
 require_once __DIR__ . '/Parties.php';
 require_once __DIR__ . '/Capsule.php';
 require_once __DIR__ . '/App.php';
@@ -32,7 +33,7 @@ function onjoue_config(): array
         $config = array_merge($config, require $root . '/config.php');
     }
     $env = [
-        'ONJOUE_ACCESS_CODE' => 'access_code',
+        'ONJOUE_SIGNUP_CODE' => 'signup_code',
         'ONJOUE_DATA_DIR' => 'data_dir',
         'ONJOUE_DEMO_CAPSULE_SECONDS' => 'demo_capsule_seconds',
         'ONJOUE_TIMEZONE' => 'timezone',

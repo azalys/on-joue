@@ -11,6 +11,7 @@ use OnJoue\Capsule;
 use OnJoue\Clock;
 use OnJoue\Content\Missions;
 use OnJoue\Db;
+use OnJoue\Families;
 use OnJoue\HttpError;
 use OnJoue\Parties;
 
@@ -66,12 +67,15 @@ function app(): array
         $cfg = onjoue_config()['db'];
         $cfg['driver'] = 'pgsql';
         $raw = new PDO(sprintf('pgsql:host=%s;port=%d;dbname=%s', $cfg['host'], (int) $cfg['port'], $cfg['name']), $cfg['user'], $cfg['password']);
-        $raw->exec('DROP TABLE IF EXISTS capsule_entries, capsules, devices, score_events, parties, families CASCADE');
+        $raw->exec('DROP TABLE IF EXISTS capsule_entries, capsules, devices, score_events, parties, families, login_attempts, onjoue_schema CASCADE');
         $db = Db::connect($cfg, $dir);
     } else {
         $db = Db::open(':memory:');
     }
-    return [new Parties($db), new Capsule($db, $dir, 60000)];
+    $families = new Families($db, 'secret-de-test');
+    $fam = $families->signup(['name' => 'Famille Test', 'login' => 'test', 'code' => 'secret123']);
+    $GLOBALS['ctx'] = ['db' => $db, 'dir' => $dir, 'families' => $families];
+    return [new Parties($db, (int) $fam['id']), new Capsule($db, (int) $fam['id'], $dir, 60000), $families];
 }
 
 const FAMILY = [['name' => 'Léa', 'age' => 'enfant'], ['name' => 'Noé', 'age' => 'ado'], ['name' => 'Maman', 'age' => 'adulte']];
@@ -364,6 +368,57 @@ test('Capsule de démo : distincte de la vraie, ouverture rapide, réinitialisab
     $d = $c->resetDemo();
     same($d['capsule']['status'], 'draft');
     same(count($d['capsule']['entries']), 0);
+});
+
+
+test('Familles : inscription, connexion, cookie signé, essais limités', function () {
+    [, , $families] = app();
+    throws(fn () => $families->signup(['name' => '', 'login' => 'abc', 'code' => 'secret123']), '/nom/');
+    throws(fn () => $families->signup(['name' => 'Dupont', 'login' => 'a b', 'code' => 'secret123']), '/identifiant/');
+    throws(fn () => $families->signup(['name' => 'Dupont', 'login' => 'dupont', 'code' => '123']), '/6 caractères/');
+    throws(fn () => $families->signup(['name' => 'Autre', 'login' => 'TEST', 'code' => 'secret123']), '/déjà pris/');
+    $f = $families->signup(['name' => 'Les Dupont', 'login' => 'Dupont', 'code' => 'mot de passe']);
+    same($f['login'], 'dupont');
+    check($f['code_hash'] !== 'mot de passe' && password_verify('mot de passe', $f['code_hash']), 'code haché');
+    same($families->login('DUPONT', 'mot de passe')['id'], $f['id']);
+    throws(fn () => $families->login('dupont', 'faux'), '/incorrect/');
+    $cookie = $families->cookieFor($f);
+    same($families->fromCookie($cookie)['id'], $f['id']);
+    same($families->fromCookie(preg_replace('/^\d+/', '999', $cookie)), null, 'cookie modifié refusé');
+    same($families->fromCookie($f['id'] . '.' . str_repeat('0', 64)), null, 'signature inventée refusée');
+    for ($i = 0; $i < 9; $i++) {
+        try { $families->login('dupont', 'faux'); } catch (HttpError $e) { /* échec attendu */ }
+    }
+    throws(fn () => $families->login('dupont', 'mot de passe'), '/Trop d’essais/');
+    $locked = new Families($GLOBALS['ctx']['db'], 'secret-de-test', 'Bienvenue');
+    throws(fn () => $locked->signup(['name' => 'X', 'login' => 'xxx', 'code' => 'secret123']), '/inscription/');
+    same($locked->signup(['name' => 'X', 'login' => 'xxx', 'code' => 'secret123', 'signupCode' => 'bienvenue'])['login'], 'xxx');
+});
+
+test('Familles : chacune ne voit que ses parties et sa capsule', function () {
+    [$pA, $cA, $families] = app();
+    $db = $GLOBALS['ctx']['db'];
+    $famB = $families->signup(['name' => 'Famille B', 'login' => 'famille-b', 'code' => 'secret456']);
+    $pB = new Parties($db, (int) $famB['id']);
+    $cB = new Capsule($db, (int) $famB['id'], $GLOBALS['ctx']['dir'], 60000);
+    $v = $pA->create(['players' => FAMILY, 'name' => 'Partie de A']);
+    same(count($pA->list()), 1);
+    same($pB->list(), [], 'B ne voit pas les parties de A');
+    throws(fn () => $pB->get($v['id']), '/introuvable/');
+    throws(fn () => $pB->command($v['id'], ['type' => 'start', 'kind' => 'single', 'games' => ['trente']]), '/introuvable/');
+    throws(fn () => $pB->remove($v['id']), '/introuvable/');
+    throws(fn () => (new Parties($db))->list(), '/Connecte-toi/');
+    // Un téléphone rejoint avec le code de la partie, sans compte.
+    $token = (new Parties($db))->join($v['code'], $v['players'][0]['id'])['token'];
+    same((new Parties($db))->playerState($token)['name'], 'Partie de A');
+    // Capsules séparées, contenu d'une autre famille introuvable.
+    $cA->addEntry(false, ['author' => 'Léa', 'kind' => 'message', 'text' => 'secret de A']);
+    $sA = $cA->seal(false);
+    same($cB->state(false)['capsule']['status'], 'draft', 'B a sa propre capsule');
+    Clock::$fixed = $sA['capsule']['opensAt'];
+    $cA->open(false);
+    same($cA->content($sA['capsule']['id'])['entries'][0]['text'], 'secret de A');
+    throws(fn () => $cB->content($sA['capsule']['id']), '/introuvable/');
 });
 
 echo "\n" . ($count - $failures) . " / $count tests réussis (" . (getenv('ONJOUE_TEST_DB') === 'pgsql' ? 'PostgreSQL' : 'SQLite') . ")\n";

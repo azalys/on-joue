@@ -12,7 +12,9 @@ const root = document.getElementById('app');
 function home(root) {
   const phone = store.get(PHONE_KEY);
   const list = h('div.saved', null, h('p.muted', null, 'Chargement…'));
+  const familyBar = h('div.topbar');
   mount(root, h('div.screen', null,
+    familyBar,
     h('div.home-hero', null,
       h('div.logo', null, 'On joue ', h('span', null, '!')),
       h('p.lead', { style: { margin: '10px auto 0' } }, 'La boîte à mini-jeux des soirées en famille. La tablette au centre, les téléphones en renfort.'),
@@ -37,6 +39,20 @@ function home(root) {
       h('div.card', null, h('h2', null, '💾 Reprendre une partie'), list),
     ),
   ));
+
+  api('GET', '/api/auth')
+    .then(({ family }) => {
+      if (!family) return;
+      familyBar.replaceChildren(
+        h('div.grow', null, h('div.topbar-title', null, `👨‍👩‍👧‍👦 ${family.name}`), h('div.topbar-sub', null, `Identifiant : ${family.login}`)),
+        btn('Changer de famille', async () => {
+          if (!(await ask(`Déconnecter « ${family.name} » de cet appareil ?`, { yes: 'Déconnecter', detail: 'Les parties restent sauvegardées dans votre compte famille.' }))) return;
+          await api('POST', '/api/auth/logout').catch(() => {});
+          location.hash = '#/famille';
+        }, 'small'),
+      );
+    })
+    .catch(() => {});
 
   api('GET', '/api/parties')
     .then((parties) => {
@@ -104,46 +120,94 @@ function newParty(root) {
   render();
 }
 
-// ---------- code familial ----------
+// ---------- famille (compte) ----------
 
-function accessScreen(root) {
-  const input = h('input.input.code', { type: 'password', maxlength: 40, placeholder: '••••', autocomplete: 'current-password', 'aria-label': 'Code familial', style: { letterSpacing: '0.2em' } });
-  const submit = async () => {
+function familyScreen(root) {
+  const state = { mode: 'login', name: '', login: '', code: '', code2: '', signupCode: '', needSignupCode: false };
+  const goBack = () => {
+    let next = '#/';
     try {
-      await api('POST', '/api/auth', { code: input.value });
-      location.hash = sessionStorage.getItem('onjoue.after') || '#/';
+      next = sessionStorage.getItem('onjoue.after') || '#/';
       sessionStorage.removeItem('onjoue.after');
+    } catch {
+      /* ignore */
+    }
+    location.hash = next === '#/famille' ? '#/' : next;
+  };
+  const field = (key, props) => h('input.input', { value: state[key], oninput: (e) => (state[key] = e.target.value), ...props });
+
+  async function submit() {
+    try {
+      if (state.mode === 'login') {
+        await api('POST', '/api/auth/login', { login: state.login, code: state.code });
+      } else {
+        if (state.code !== state.code2) return toast('Les deux codes secrets ne sont pas identiques.', 'error');
+        await api('POST', '/api/auth/signup', { name: state.name, login: state.login, code: state.code, signupCode: state.signupCode });
+        toast(`Bienvenue, ${state.name.trim()} ! 🎉`);
+      }
+      goBack();
     } catch (e) {
       toast(e.message, 'error');
-      input.select();
     }
-  };
-  input.addEventListener('keydown', (e) => e.key === 'Enter' && submit());
-  mount(root, h('div.screen', null,
-    h('div.stage', null,
-      h('div.logo', null, 'On joue ', h('span', null, '!')),
-      h('div.title', null, '🔐 Code familial'),
-      h('p.lead', null, 'Tape le code de la famille pour créer des parties et ouvrir la capsule. Il est retenu sur cet appareil.'),
-      input,
-      btn('Entrer ➜', submit, 'primary big'),
-      h('div.card.col', { style: { maxWidth: '520px', textAlign: 'center' } },
-        h('b', null, '📱 Tu veux juste jouer sur ton téléphone ?'),
-        h('p.muted', null, 'Pas besoin du code familial : le code de la partie affiché sur la tablette suffit.'),
-        btn('Rejoindre une partie', () => (location.hash = '#/rejoindre'), 'blue'),
+  }
+
+  function render() {
+    const login = state.mode === 'login';
+    const onEnter = (e) => e.key === 'Enter' && submit();
+    mount(root, h('div.screen', null,
+      h('div.stage', null,
+        h('div.logo', null, 'On joue ', h('span', null, '!')),
+        h('div.seg', { role: 'tablist', style: { maxWidth: '520px' } },
+          h('button', { type: 'button', class: login ? 'on' : '', onclick: () => ((state.mode = 'login'), render()) }, '🔑 J’ai déjà ma famille'),
+          h('button', { type: 'button', class: login ? '' : 'on', onclick: () => ((state.mode = 'signup'), render()) }, '✨ Créer ma famille'),
+        ),
+        h('div.card.col', { style: { width: '100%', maxWidth: '520px' } },
+          login
+            ? [
+                h('h2', null, 'Connexion de la famille'),
+                field('login', { placeholder: 'Identifiant de la famille', autocomplete: 'username', autocapitalize: 'none', onkeydown: onEnter }),
+                field('code', { type: 'password', placeholder: 'Code secret', autocomplete: 'current-password', onkeydown: onEnter }),
+              ]
+            : [
+                h('h2', null, 'Nouvelle famille'),
+                h('p.muted.small', null, 'Un seul compte pour toute la famille : les enfants n’ont rien à créer. Vos parties et votre capsule ne sont visibles que par vous.'),
+                field('name', { placeholder: 'Nom affiché (ex. : Les Martin)', maxlength: 40 }),
+                field('login', { placeholder: 'Identifiant (ex. : martin)', maxlength: 30, autocomplete: 'username', autocapitalize: 'none' }),
+                h('p.small.muted', null, '3 à 30 caractères : lettres sans accent, chiffres ou tirets.'),
+                field('code', { type: 'password', placeholder: 'Code secret (6 caractères minimum)', autocomplete: 'new-password' }),
+                field('code2', { type: 'password', placeholder: 'Code secret, encore une fois', autocomplete: 'new-password', onkeydown: onEnter }),
+                state.needSignupCode ? field('signupCode', { placeholder: 'Code d’inscription (donné par l’administrateur)' }) : null,
+              ],
+          btn(login ? 'Entrer ➜' : 'Créer ma famille ➜', submit, 'primary big block'),
+        ),
+        h('div.card.col', { style: { maxWidth: '520px', textAlign: 'center' } },
+          h('b', null, '📱 Tu veux juste jouer sur ton téléphone ?'),
+          h('p.muted', null, 'Pas besoin de compte : le code de la partie affiché sur la tablette suffit.'),
+          btn('Rejoindre une partie', () => (location.hash = '#/rejoindre'), 'blue'),
+        ),
       ),
-    ),
-  ));
-  input.focus();
+    ));
+  }
+  render();
+  api('GET', '/api/auth')
+    .then((a) => {
+      if (a.family) return goBack();
+      if (a.signupCodeRequired) {
+        state.needSignupCode = true;
+        render();
+      }
+    })
+    .catch(() => {});
 }
 
-window.addEventListener('onjoue:needcode', () => {
-  if (location.hash.startsWith('#/acces')) return;
+window.addEventListener('onjoue:needfamily', () => {
+  if (location.hash.startsWith('#/famille')) return;
   try {
     sessionStorage.setItem('onjoue.after', location.hash || '#/');
   } catch {
     /* ignore */
   }
-  location.hash = '#/acces';
+  location.hash = '#/famille';
 });
 
 // ---------- routeur ----------
@@ -155,7 +219,7 @@ const routes = [
   [/^#\/rejoindre(?:\/(\w+))?$/, (m) => joinScreen(root, m[1])],
   [/^#\/telephone$/, () => phoneScreen(root)],
   [/^#\/capsule(?:\/(demo))?$/, (m) => capsuleScreen(root, m[1] === 'demo')],
-  [/^#\/acces$/, () => accessScreen(root)],
+  [/^#\/famille$/, () => familyScreen(root)],
 ];
 
 let cleanup = null;

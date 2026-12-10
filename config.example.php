@@ -2,10 +2,11 @@
 // Réglages par défaut de « On joue ! ».
 // Pour les modifier : copier ce fichier en config.php (non versionné) et changer les valeurs voulues.
 return [
-    // Code familial demandé sur la tablette pour créer des parties et ouvrir la capsule.
-    // Les téléphones rejoignent une partie avec son code à 4 lettres, sans ce code.
-    // Laisser vide ('') pour ne rien demander (réseau de la maison uniquement).
-    'access_code' => '',
+    // Chaque famille crée son compte (nom, identifiant, code secret) et ne voit que ses parties et sa capsule.
+    // Code d'inscription : s'il est rempli, il faut le connaître pour créer une nouvelle famille.
+    // Vide ('') : n'importe qui peut créer sa famille.
+    // Les téléphones rejoignent une partie avec son code à 4 lettres, sans compte.
+    'signup_code' => '',
 
     // Dossier des données (base SQLite, photos de la capsule). Il doit rester HORS du dossier public.
     'data_dir' => __DIR__ . '/data',

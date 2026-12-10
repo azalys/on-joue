@@ -4,13 +4,14 @@
 # 1. lance les tests (si PHP est installé sur cet ordinateur)
 # 2. envoie les fichiers sur le serveur (rsync par SSH), sans toucher aux données (data/)
 # 3. écrit config.php sur le serveur à partir de deploy.env (mot de passe compris, jamais dans Git)
+#    (les comptes famille sont dans la base : un déploiement ne les touche pas)
 # 4. vérifie la connexion à la base (les tables sont créées au premier passage) et que le site répond
 set -euo pipefail
 cd "$(dirname "$0")"
 
 if [ ! -f deploy.env ]; then
   echo "❌ deploy.env est introuvable."
-  echo "   cp deploy.env.example deploy.env   puis complète-le (mot de passe de la base, code familial…)."
+  echo "   cp deploy.env.example deploy.env   puis complète-le (mot de passe de la base…)."
   exit 1
 fi
 set -a
@@ -80,7 +81,7 @@ php_str() {
   echo "<?php"
   echo "// Généré par deploy.sh à partir de deploy.env : ne pas modifier sur le serveur."
   echo "return ["
-  echo "    'access_code' => $(php_str "${ACCESS_CODE:-}"),"
+  echo "    'signup_code' => $(php_str "${SIGNUP_CODE:-}"),"
   echo "    'demo_capsule_seconds' => $DEMO_CAPSULE_SECONDS,"
   echo "    'db' => ["
   echo "        'driver' => 'pgsql',"

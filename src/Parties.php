@@ -8,7 +8,6 @@ use OnJoue\Games\Registry;
 
 final class Parties
 {
-    private const FAMILY_ID = 1;
     /** Un téléphone est « connecté » s'il a donné signe de vie depuis moins de 12 s. */
     private const ONLINE_MS = 12000;
     private const DEMO_PLAYERS = [
@@ -19,10 +18,19 @@ final class Parties
     ];
 
     private \PDO $db;
+    /** Famille connectée (tablette). null pour les téléphones, qui passent par leur jeton. */
+    private ?int $familyId;
 
-    public function __construct(\PDO $db)
+    public function __construct(\PDO $db, ?int $familyId = null)
     {
         $this->db = $db;
+        $this->familyId = $familyId;
+    }
+
+    private function familyId(): int
+    {
+        if ($this->familyId === null) throw new HttpError(401, 'Connecte-toi à ta famille.', ['needFamily' => true]);
+        return $this->familyId;
     }
 
     // ---------- joueurs ----------
@@ -52,10 +60,14 @@ final class Parties
 
     // ---------- chargement / sauvegarde ----------
 
-    private function load(string $id, bool $lock = false): array
+    /**
+     * Charge une partie. Côté tablette ($ofFamily), une partie d'une autre famille
+     * répond « introuvable » : on ne révèle même pas qu'elle existe.
+     */
+    private function load(string $id, bool $lock = false, bool $ofFamily = true): array
     {
-        $row = Db::one($this->db, 'SELECT data FROM parties WHERE id = ?' . ($lock ? Db::forUpdate($this->db) : ''), [$id]);
-        if (!$row) throw new HttpError(404, 'Partie introuvable.');
+        $row = Db::one($this->db, 'SELECT data, family_id FROM parties WHERE id = ?' . ($lock ? Db::forUpdate($this->db) : ''), [$id]);
+        if (!$row || ($ofFamily && (int) $row['family_id'] !== $this->familyId())) throw new HttpError(404, 'Partie introuvable.');
         return json_decode($row['data'], true, 512, JSON_THROW_ON_ERROR);
     }
 
@@ -73,10 +85,10 @@ final class Parties
     }
 
     /** Charge, modifie et sauvegarde une partie dans une transaction exclusive. */
-    private function mutate(string $id, callable $fn): array
+    private function mutate(string $id, callable $fn, bool $ofFamily = true): array
     {
-        return Db::tx($this->db, function () use ($id, $fn) {
-            $party = $this->load($id, true);
+        return Db::tx($this->db, function () use ($id, $fn, $ofFamily) {
+            $party = $this->load($id, true, $ofFamily);
             $awards = $fn($party);
             $this->save($party, is_array($awards) ? $awards : null);
             return $party;
@@ -326,6 +338,7 @@ final class Parties
 
     public function create(array $body): array
     {
+        $this->familyId();
         $demo = !empty($body['demo']);
         $players = $this->cleanPlayers($demo ? self::DEMO_PLAYERS : ($body['players'] ?? null));
         $now = Clock::now();
@@ -355,7 +368,7 @@ final class Parties
         Db::run(
             $this->db,
             'INSERT INTO parties (id, family_id, code, is_demo, status, data, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-            [$party['id'], self::FAMILY_ID, $code, $demo ? 1 : 0, $party['status'], Util::json($party), $now, $now],
+            [$party['id'], $this->familyId(), $code, $demo ? 1 : 0, $party['status'], Util::json($party), $now, $now],
         );
         return $this->hostView($party);
     }
@@ -363,7 +376,7 @@ final class Parties
     public function list(): array
     {
         $out = [];
-        foreach (Db::all($this->db, 'SELECT data, updated_at FROM parties WHERE family_id = ? ORDER BY updated_at DESC LIMIT 30', [self::FAMILY_ID]) as $row) {
+        foreach (Db::all($this->db, 'SELECT data, updated_at FROM parties WHERE family_id = ? ORDER BY updated_at DESC LIMIT 30', [$this->familyId()]) as $row) {
             $p = json_decode($row['data'], true);
             $out[] = [
                 'id' => $p['id'],
@@ -422,7 +435,7 @@ final class Parties
             Db::run($this->db, 'DELETE FROM devices WHERE party_id = ? AND player_id = ?', [$party['id'], $playerId]);
             Db::run($this->db, 'INSERT INTO devices (token, party_id, player_id, created_at, last_seen) VALUES (?, ?, ?, ?, ?)', [$token, $party['id'], $playerId, Clock::now(), Clock::now()]);
             return null;
-        });
+        }, false);
         return ['token' => $token, 'partyId' => $partyId, 'playerId' => $playerId];
     }
 
@@ -437,13 +450,13 @@ final class Parties
     {
         $d = $this->device($token);
         Db::run($this->db, 'UPDATE devices SET last_seen = ? WHERE token = ?', [Clock::now(), $token]);
-        return $this->playerView($this->load($d['partyId']), $d['playerId']);
+        return $this->playerView($this->load($d['partyId'], false, false), $d['playerId']);
     }
 
     public function playerAction($token, $action): array
     {
         $d = $this->device($token);
-        $party = $this->mutate($d['partyId'], fn (array &$party) => $this->gameAction($party, $d['playerId'], $action));
+        $party = $this->mutate($d['partyId'], fn (array &$party) => $this->gameAction($party, $d['playerId'], $action), false);
         return $this->playerView($party, $d['playerId']);
     }
 
@@ -457,6 +470,6 @@ final class Parties
             unset($p);
             Db::run($this->db, 'DELETE FROM devices WHERE party_id = ? AND player_id = ?', [$party['id'], $d['playerId']]);
             return null;
-        });
+        }, false);
     }
 }

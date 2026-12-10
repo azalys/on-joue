@@ -5,18 +5,20 @@ namespace OnJoue;
 
 final class Capsule
 {
-    private const FAMILY_ID = 1;
     private const KINDS = ['message', 'photo', 'prediction'];
     private const MAX_PHOTO_BYTES = 8 * 1024 * 1024;
     private const PHOTO_TYPES = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'];
 
     private \PDO $db;
+    private int $familyId;
     private string $photoDir;
     private int $demoDelayMs;
 
-    public function __construct(\PDO $db, string $dataDir, int $demoDelayMs = 120000)
+    /** Chaque famille a sa propre capsule (et sa capsule de démo). */
+    public function __construct(\PDO $db, int $familyId, string $dataDir, int $demoDelayMs = 120000)
     {
         $this->db = $db;
+        $this->familyId = $familyId;
         $this->photoDir = rtrim($dataDir, '/') . '/capsules';
         $this->demoDelayMs = $demoDelayMs;
     }
@@ -40,17 +42,17 @@ final class Capsule
 
     private function active(bool $demo): ?array
     {
-        return Db::one($this->db, "SELECT * FROM capsules WHERE family_id = ? AND is_demo = ? AND status IN ('draft', 'sealed')", [self::FAMILY_ID, (int) $demo]);
+        return Db::one($this->db, "SELECT * FROM capsules WHERE family_id = ? AND is_demo = ? AND status IN ('draft', 'sealed')", [$this->familyId, (int) $demo]);
     }
 
     /** Capsule courante : brouillon ou scellée, sinon la dernière ouverte, sinon un nouveau brouillon. */
     private function current(bool $demo): array
     {
         $c = $this->active($demo)
-            ?? Db::one($this->db, "SELECT * FROM capsules WHERE family_id = ? AND is_demo = ? AND status = 'opened' ORDER BY opened_at DESC LIMIT 1", [self::FAMILY_ID, (int) $demo]);
+            ?? Db::one($this->db, "SELECT * FROM capsules WHERE family_id = ? AND is_demo = ? AND status = 'opened' ORDER BY opened_at DESC LIMIT 1", [$this->familyId, (int) $demo]);
         if (!$c) {
             $id = Util::uid(12);
-            Db::run($this->db, "INSERT INTO capsules (id, family_id, is_demo, status, created_at) VALUES (?, ?, ?, 'draft', ?)", [$id, self::FAMILY_ID, (int) $demo, Clock::now()]);
+            Db::run($this->db, "INSERT INTO capsules (id, family_id, is_demo, status, created_at) VALUES (?, ?, ?, 'draft', ?)", [$id, $this->familyId, (int) $demo, Clock::now()]);
             $c = $this->byId($id);
         }
         return $c;
@@ -58,7 +60,7 @@ final class Capsule
 
     private function byId(string $id): array
     {
-        $c = Db::one($this->db, 'SELECT * FROM capsules WHERE id = ?', [$id]);
+        $c = Db::one($this->db, 'SELECT * FROM capsules WHERE id = ? AND family_id = ?', [$id, $this->familyId]);
         if (!$c) throw new HttpError(404, 'Capsule introuvable.');
         return $c;
     }
@@ -108,7 +110,7 @@ final class Capsule
         $archive = Db::all(
             $this->db,
             "SELECT c.*, (SELECT COUNT(*) FROM capsule_entries e WHERE e.capsule_id = c.id) AS n FROM capsules c WHERE family_id = ? AND is_demo = ? AND status = 'opened' ORDER BY opened_at DESC",
-            [self::FAMILY_ID, (int) $demo],
+            [$this->familyId, (int) $demo],
         );
         return [
             'capsule' => $this->summary($c),
@@ -191,13 +193,13 @@ final class Capsule
         if ($active) {
             throw new HttpError(409, $active['status'] === 'sealed' ? 'Une capsule est déjà scellée : attendez son ouverture.' : 'Une capsule est déjà en préparation.');
         }
-        Db::run($this->db, "INSERT INTO capsules (id, family_id, is_demo, status, created_at) VALUES (?, ?, ?, 'draft', ?)", [Util::uid(12), self::FAMILY_ID, (int) $demo, Clock::now()]);
+        Db::run($this->db, "INSERT INTO capsules (id, family_id, is_demo, status, created_at) VALUES (?, ?, ?, 'draft', ?)", [Util::uid(12), $this->familyId, (int) $demo, Clock::now()]);
         return $this->state($demo);
     }
 
     public function resetDemo(): array
     {
-        foreach (Db::all($this->db, 'SELECT id FROM capsules WHERE family_id = ? AND is_demo = 1', [self::FAMILY_ID]) as $row) {
+        foreach (Db::all($this->db, 'SELECT id FROM capsules WHERE family_id = ? AND is_demo = 1', [$this->familyId]) as $row) {
             $dir = $this->photoDir . '/' . $row['id'];
             foreach (glob($dir . '/*') ?: [] as $f) @unlink($f);
             @rmdir($dir);
