@@ -50,7 +50,9 @@ La première fois :
    Ce fichier n’est jamais envoyé dans Git.
 2. Dans l’admin alwaysdata, créer le site `onjoue.latanieregeek.com` (type PHP 8.1 ou plus récent) dont le
    dossier racine est `onjoue/public` (ou `DEPLOY_PATH/public`).
-3. Lancer `./deploy.sh`.
+3. Lancer `./deploy.sh --cle` : cela installe une clé SSH sur le serveur (ton mot de passe SSH est demandé une dernière fois).
+   Ensuite, `./deploy.sh` ne demande plus jamais de mot de passe. Sans clé, il le demande une seule fois par déploiement.
+4. Lancer `./deploy.sh`.
 
 Le script :
 - lance les tests ;

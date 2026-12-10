@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Met en ligne « On joue ! » : ./deploy.sh
+# Une seule fois, pour ne plus jamais taper le mot de passe SSH : ./deploy.sh --cle
 #
 # 1. lance les tests (si PHP est installé sur cet ordinateur)
 # 2. envoie les fichiers sur le serveur (rsync par SSH), sans toucher aux données (data/)
@@ -38,6 +39,35 @@ if [[ "$DEPLOY_PATH" == *"'"* ]]; then
   exit 1
 fi
 
+# ---------- connexion SSH ----------
+# Une seule connexion, réutilisée par toutes les étapes : au pire, le mot de passe est demandé une fois.
+SSH_CTL="/tmp/onjoue-ssh-$$"
+SSH_OPTS=(-o ControlMaster=auto -o "ControlPath=$SSH_CTL" -o ControlPersist=120)
+remote() { ssh "${SSH_OPTS[@]}" "$DEPLOY_SSH" "$@"; }
+close_ssh() { ssh -o "ControlPath=$SSH_CTL" -O exit "$DEPLOY_SSH" >/dev/null 2>&1 || true; }
+trap close_ssh EXIT
+
+# Installe la clé SSH de cet ordinateur sur le serveur (mot de passe demandé une dernière fois).
+if [ "${1:-}" = "--cle" ]; then
+  KEY="$HOME/.ssh/id_ed25519"
+  if [ ! -f "$KEY" ]; then
+    echo "▶ Création d'une clé SSH ($KEY)"
+    mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"
+    ssh-keygen -q -t ed25519 -N "" -C "on-joue deploy" -f "$KEY"
+  fi
+  echo "▶ Installation de la clé sur $DEPLOY_SSH (ton mot de passe SSH, une dernière fois)"
+  PUB="$(cat "$KEY.pub")"
+  remote "mkdir -p ~/.ssh && chmod 700 ~/.ssh && touch ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys && (grep -qxF '$PUB' ~/.ssh/authorized_keys || echo '$PUB' >> ~/.ssh/authorized_keys)"
+  close_ssh
+  if ssh -o BatchMode=yes -o ConnectTimeout=15 -i "$KEY" "$DEPLOY_SSH" true 2>/dev/null; then
+    echo "✅ C'est fait : ./deploy.sh ne te demandera plus de mot de passe."
+  else
+    echo "⚠ La clé est envoyée, mais la connexion sans mot de passe ne marche pas encore."
+    echo "  Vérifie dans l'admin alwaysdata (Accès distant > SSH) que la connexion par clé est autorisée."
+  fi
+  exit 0
+fi
+
 echo "▶ Tests"
 if command -v php >/dev/null 2>&1; then
   if ! php tests/run.php >/tmp/onjoue-tests.log 2>&1; then
@@ -53,10 +83,14 @@ if command -v git >/dev/null 2>&1 && [ -n "$(git status --porcelain 2>/dev/null)
   echo "  ⚠ Des modifications ne sont pas commitées : elles sont quand même mises en ligne."
 fi
 
+if ! ssh -o BatchMode=yes -o ConnectTimeout=15 "$DEPLOY_SSH" true >/dev/null 2>&1; then
+  echo "  💡 Pour ne plus taper ton mot de passe SSH : ./deploy.sh --cle (une seule fois)."
+fi
+
 echo "▶ Envoi des fichiers vers $DEPLOY_SSH:$DEPLOY_PATH"
-ssh "$DEPLOY_SSH" "mkdir -p '$DEPLOY_PATH'"
+remote "mkdir -p '$DEPLOY_PATH'"
 # --delete retire du serveur les fichiers supprimés ici ; les éléments exclus (données, config.php) sont conservés.
-rsync -az --delete \
+rsync -az --delete -e "ssh ${SSH_OPTS[*]}" \
   --exclude '.git/' \
   --exclude 'data/' \
   --exclude 'config.php' \
@@ -92,11 +126,11 @@ php_str() {
   echo "        'password' => $(php_str "$DB_PASSWORD"),"
   echo "    ],"
   echo "];"
-} | ssh "$DEPLOY_SSH" "umask 077 && cat > '$DEPLOY_PATH/config.php'"
+} | remote "umask 077 && cat > '$DEPLOY_PATH/config.php'"
 echo "  ✔ config.php écrit (lisible par toi seul)"
 
 echo "▶ Base de données"
-ssh "$DEPLOY_SSH" "cd '$DEPLOY_PATH' && php -r 'require \"src/bootstrap.php\"; \$c = onjoue_config(); OnJoue\\Db::connect(\$c[\"db\"], \$c[\"data_dir\"]); echo \"  ✔ connexion PostgreSQL OK, tables prêtes\", PHP_EOL;'"
+remote "cd '$DEPLOY_PATH' && php -r 'require \"src/bootstrap.php\"; \$c = onjoue_config(); OnJoue\\Db::connect(\$c[\"db\"], \$c[\"data_dir\"]); echo \"  ✔ connexion PostgreSQL OK, tables prêtes\", PHP_EOL;'"
 
 if [ -n "${SITE_URL:-}" ] && command -v curl >/dev/null 2>&1; then
   echo "▶ Vérification de $SITE_URL"
