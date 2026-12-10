@@ -25,17 +25,19 @@ const shots = process.env.E2E_SHOTS ?? path.join(root, 'tests', 'e2e', 'captures
 fs.mkdirSync(shots, { recursive: true });
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'onjoue-e2e-'));
 const PORT = 3400 + Math.floor(Math.random() * 400);
-const BASE = `http://127.0.0.1:${PORT}`;
+const BASE = process.env.E2E_BASE ?? `http://127.0.0.1:${PORT}`;
 const DEMO_SECONDS = 4;
 const SIGNUP_CODE = 'Bienvenue';
 const FAMILY = { name: 'Les Martin', login: 'martin', code: 'tarte-aux-pommes' };
 
 async function startServer() {
+  // E2E_EXTERNAL=1 : serveur déjà lancé (ex. Apache) sur BASE ; rien à démarrer.
+  if (process.env.E2E_EXTERNAL) return { pid: 0, once: (_e, cb) => cb(), kill() {} };
   const proc = spawn(process.env.PHP ?? 'php', ['-S', `127.0.0.1:${PORT}`, '-t', 'public'], {
     cwd: root,
     env: {
       ...process.env,
-      PHP_CLI_SERVER_WORKERS: '4',
+      PHP_CLI_SERVER_WORKERS: '16',
       ONJOUE_DATA_DIR: dataDir,
       ONJOUE_DEMO_CAPSULE_SECONDS: String(DEMO_SECONDS),
       ONJOUE_SIGNUP_CODE: SIGNUP_CODE,
@@ -56,6 +58,7 @@ async function startServer() {
   throw new Error('Le serveur PHP n’a pas démarré');
 }
 function stopServer(proc) {
+  if (!proc.pid) return Promise.resolve();
   return new Promise((resolve) => {
     proc.once('exit', resolve);
     try {
@@ -93,6 +96,14 @@ const tabletCtx = await browser.newContext({ viewport: { width: 1180, height: 82
 const phoneCtx = await browser.newContext({ ...devices['iPhone 13'] });
 const tablet = watch(await tabletCtx.newPage(), 'tablette');
 const phone = watch(await phoneCtx.newPage(), 'téléphone');
+const trace = [];
+if (process.env.E2E_TRACE) {
+  for (const [page, name] of [[phone, 'tel'], [tablet, 'tab']]) {
+    page.on('request', (r) => r.url().includes('api.php') && trace.push(`${Date.now() % 100000} ${name} → ${r.method()} ${decodeURIComponent(r.url().split('r=')[1] ?? '').slice(0, 40)}`));
+    page.on('requestfinished', (r) => r.url().includes('api.php') && trace.push(`${Date.now() % 100000} ${name} ← ${decodeURIComponent(r.url().split('r=')[1] ?? '').slice(0, 40)}`));
+    page.on('requestfailed', (r) => trace.push(`${Date.now() % 100000} ${name} ✗ ${r.url().slice(-40)} ${r.failure()?.errorText}`));
+  }
+}
 
 let n = 0;
 const shot = async (page, name) => page.screenshot({ path: path.join(shots, `${String(++n).padStart(2, '0')}-${name}.png`) });
@@ -307,6 +318,107 @@ try {
   await tap(tablet, /Valider/);
   await tap(tablet, /Voir les scores/);
   await shot(tablet, 'scores-plateau');
+
+  // ---------- les 6 jeux de la deuxième série ----------
+  const startGame = async (name) => {
+    await tap(tablet, /Autre jeu/);
+    await tablet.getByRole('button', { name: new RegExp(name) }).first().click();
+    await tap(tablet, /C’est parti/);
+  };
+  const finishGame = async (label) => {
+    await see(tablet, 'Voir les scores');
+    await shot(tablet, `${label}-fin`);
+    await tap(tablet, /Voir les scores/);
+  };
+  const phoneTurn = () => tablet.getByText('📱 Noé joue sur son téléphone').count();
+
+  // Jeux à carte secrète : la carte va sur l'écran (ou le téléphone) de celui qui fait deviner.
+  for (const [name, label] of [['Mime minute', 'mime'], ['Le mot interdit', 'interdit']]) {
+    step(`Jeu seul : ${name}`);
+    await startGame(name);
+    for (let turn = 0; turn < 3; turn++) {
+      await tablet.waitForTimeout(400);
+      if (await tablet.getByRole('button', { name: /C’est moi/ }).count()) {
+        await tap(tablet, /C’est moi/);
+        await see(tablet, label === 'mime' ? 'mimer' : 'Fais deviner');
+        if (turn === 0) await shot(tablet, `${label}-carte`);
+        await tap(tablet, /Je suis prêt/);
+      } else {
+        assert.ok(await phoneTurn(), 'tour sur le téléphone');
+        await see(phone, label === 'mime' ? 'mimer' : 'Fais deviner');
+        await shot(phone, `${label}-carte-telephone`);
+        await tap(phone, /Je suis prêt/);
+      }
+      await see(tablet, label === 'mime' ? 'Qui a trouvé ?' : 'Qui a trouvé le mot ?');
+      if (turn === 0) await shot(tablet, `${label}-chrono`);
+      if (label === 'interdit' && turn === 1) await tap(tablet, /Mot interdit prononcé/);
+      else await tablet.locator('.object-grid .btn').first().click();
+      await tablet.waitForTimeout(300);
+    }
+    await finishGame(label);
+  }
+
+  step('Jeu seul : La catégorie qui explose');
+  await startGame('La catégorie qui explose');
+  for (let round = 1; round <= 3; round++) {
+    await tap(tablet, /Lancer la bombe/);
+    await tap(tablet, /Réponse donnée/);
+    if (round === 1) await shot(tablet, 'categorie-bombe');
+    await tap(tablet, /Répétition ou pas de réponse/);
+    if (round < 3) {
+      await see(tablet, 'BOUM');
+      await tap(tablet, /Nouvelle manche/);
+    }
+  }
+  await finishGame('categorie');
+
+  step('Jeu seul : Même idée ?');
+  await startGame('Même idée');
+  for (const same of [true, false, true]) {
+    await tap(tablet, /Prêts \? 1, 2, 3/);
+    await see(tablet, 'Répondez !');
+    await tap(tablet, same ? /Même idée ! \+1/ : /Pas pareil/);
+  }
+  await finishGame('memeidee');
+
+  step('Jeu seul : À combien près ? (estimation secrète sur le téléphone)');
+  await startGame('À combien près');
+  for (let round = 1; round <= 3; round++) {
+    await tablet.getByLabel('Estimation de Léa').fill(String(10 + round));
+    await tablet.getByLabel('Estimation de Maman').fill(String(20 + round));
+    await phone.getByLabel('Mon estimation').fill(String(15 + round));
+    if (round === 1) await shot(phone, 'combien-telephone');
+    await tap(phone, /Envoyer/);
+    await see(tablet, 'a répondu en secret');
+    // Si l'écran se rafraîchit pile pendant l'appui (réponse du téléphone), on réappuie, comme un joueur.
+    for (let tries = 0; tries < 3 && !(await tablet.getByLabel('Le vrai nombre').count()); tries++) {
+      await tap(tablet, /Valider les estimations/);
+      await tablet.getByLabel('Le vrai nombre').waitFor({ timeout: 3000 }).catch(() => {});
+    }
+    await tablet.getByLabel('Le vrai nombre').fill(String(16 + round));
+    if (round === 1) await shot(tablet, 'combien-vrai-nombre');
+    await tap(tablet, /Voir qui est le plus proche/);
+    if (round < 3) await tap(tablet, /Nouvelle manche/);
+  }
+  await finishGame('combien');
+
+  step('Jeu seul : Question piège (un joueur tient les 20 secondes)');
+  await startGame('Question piège');
+  for (let turn = 0; turn < 3; turn++) {
+    await tap(tablet, /C’est parti : 20 secondes/);
+    if (turn === 0) {
+      assert.ok(await tablet.getByRole('button', { name: /Tenu jusqu’au bout/ }).isDisabled(), 'pas de victoire avant la fin du chrono');
+      await shot(tablet, 'piege-chrono');
+      await tablet.getByRole('button', { name: /Tenu jusqu’au bout/ }).waitFor({ state: 'visible' });
+      await tablet.waitForFunction(() => !document.querySelector('.btn.green.big')?.disabled, null, { timeout: 25000 });
+      await tap(tablet, /Tenu jusqu’au bout/);
+    } else {
+      await tap(tablet, /Le mot est sorti/);
+    }
+  }
+  await finishGame('piege');
+  const after6 = await getJson(`/parties/${(await getJson('/parties'))[0].id}`);
+  assert.equal(after6.scores.runs.length, 10, 'les 4 premiers jeux + les 6 nouveaux sont comptés');
   const totals = await getJson('/parties');
   assert.equal(totals.length, 1);
 
@@ -414,7 +526,7 @@ try {
   assert.equal(after.players.length, 3);
   assert.equal((await getJson('/capsule?demo=1')).archive.length, 1, 'capsule de démo ouverte conservée');
   await tablet.goto(`${BASE}/#/partie/${totals[0].id}`);
-  await see(tablet, 'Après « Le plateau disparu »');
+  await see(tablet, 'Après « Question piège »');
   await see(phone, 'Ajouter un souvenir');
 
   assert.deepEqual(errors, [], 'aucune erreur JavaScript');
@@ -423,6 +535,8 @@ try {
   await shot(tablet, 'ECHEC-tablette').catch(() => {});
   await shot(phone, 'ECHEC-telephone').catch(() => {});
   console.error('\n❌ Échec du parcours :', err.message);
+  if (trace.length) console.error(trace.slice(-40).join('\n'));
+  if (process.env.E2E_TRACE) console.error('phone hidden ?', await phone.evaluate(() => document.visibilityState).catch((e) => e.message));
   if (errors.length) console.error(errors.join('\n'));
   process.exitCode = 1;
 } finally {

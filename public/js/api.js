@@ -33,15 +33,27 @@ export function poll(url, { onState, onFatal, onStatus, interval = 1500 }) {
   let hash = '';
   let timer = null;
   let failures = 0;
+  let lastAction = 0; // instant de la dernière réponse à une action
   async function tick() {
     if (stopped) return;
+    const sentAt = performance.now();
     try {
       const data = await api('GET', `${url}${url.includes('?') ? '&' : '?'}h=${hash}`);
       if (stopped) return;
+      // Réponse partie avant la dernière action : elle décrit l'état d'avant, on l'ignore
+      // (sinon l'écran reviendrait un instant en arrière et un appui pourrait se perdre).
+      if (sentAt < lastAction) {
+        timer = setTimeout(tick, 200);
+        return;
+      }
       serverClock.sync(data.serverNow);
       if (!data.unchanged) {
-        hash = data.h;
-        onState(data);
+        try {
+          onState(data);
+          hash = data.h; // mémorisée seulement si l'écran a bien été affiché
+        } catch (err) {
+          console.error('Affichage impossible :', err); // on réessaiera à la prochaine interrogation
+        }
       }
       if (failures) onStatus?.(true);
       failures = 0;
@@ -65,6 +77,7 @@ export function poll(url, { onState, onFatal, onStatus, interval = 1500 }) {
     },
     /** Après une action : l'empreinte de la réponse évite de renvoyer la même vue. */
     setHash(h) {
+      lastAction = performance.now();
       if (h) hash = h;
     },
   };

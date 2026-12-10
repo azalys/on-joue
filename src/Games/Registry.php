@@ -14,7 +14,10 @@ final class Registry
     {
         if (self::$games === null) {
             self::$games = [];
-            foreach ([new Mission(), new Dessin(), new Plateau(), new Trente()] as $g) {
+            foreach ([
+                new Mission(), new Dessin(), new Plateau(), new Trente(),
+                new Mime(), new Categorie(), new Interdit(), new MemeIdee(), new Combien(), new Piege(),
+            ] as $g) {
                 self::$games[$g->meta()['id']] = $g;
             }
         }

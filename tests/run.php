@@ -421,5 +421,151 @@ test('Familles : chacune ne voit que ses parties et sa capsule', function () {
     throws(fn () => $cB->content($sA['capsule']['id']), '/introuvable/');
 });
 
+test('Mime minute : carte secrète selon l’âge, 1 point au mime et 1 à qui devine', function () {
+    [$p] = app();
+    $v = $p->create(['players' => FAMILY]);
+    [$lea, $noe] = ids($v);
+    $token = $p->join($v['code'], $noe)['token'];
+    $v = cmd($p, $v['id'], ['type' => 'start', 'kind' => 'single', 'games' => ['mime']]);
+    $guessed = [];
+    for ($i = 0; $i < 3; $i++) {
+        $view = $v['run']['view'];
+        $actor = $view['actorId'];
+        same($view['seconds'], 20);
+        if ($actor === $noe) {
+            check(!isset($view['card']), 'la tablette ne voit pas la carte du joueur sur téléphone');
+            $pv = $p->playerState($token);
+            check(in_array($pv['run']['view']['card']['word'], OnJoue\Content\Cards::MIME['ado'], true), 'carte ado');
+            $p->playerAction($token, ['type' => 'change']);
+            throws(fn () => $p->playerAction($token, ['type' => 'change']), '/Une seule/');
+        } else {
+            $age = $actor === $lea ? 'enfant' : 'adulte';
+            check(in_array($view['card']['word'], OnJoue\Content\Cards::MIME[$age], true), "carte $age");
+        }
+        throws(fn () => game($p, $v['id'], ['type' => 'result', 'guesserId' => null]), '/chrono/');
+        game($p, $v['id'], ['type' => 'start']);
+        throws(fn () => game($p, $v['id'], ['type' => 'result', 'guesserId' => $actor]), '/qui a trouvé/');
+        $guesser = $i === 1 ? null : array_values(array_diff(ids($v), [$actor]))[0];
+        if ($guesser) { $guessed[] = $actor; $guessed[] = $guesser; }
+        $v = game($p, $v['id'], ['type' => 'result', 'guesserId' => $guesser]);
+    }
+    same($v['run']['finished'], true);
+    $expected = array_fill_keys(ids($v), 0);
+    foreach ($guessed as $id) $expected[$id]++;
+    same(totals($v), $expected);
+});
+
+test('Le mot interdit : 1 seul mot interdit pour les enfants, un mot interdit dit annule les points', function () {
+    [$p] = app();
+    $v = $p->create(['players' => FAMILY]);
+    [$lea] = ids($v);
+    $v = cmd($p, $v['id'], ['type' => 'start', 'kind' => 'single', 'games' => ['interdit']]);
+    $points = array_fill_keys(ids($v), 0);
+    for ($i = 0; $i < 3; $i++) {
+        $view = $v['run']['view'];
+        $actor = $view['actorId'];
+        same(count($view['card']['forbidden']), $actor === $lea ? 1 : 3);
+        same($view['seconds'], $actor === $lea ? 90 : 60);
+        game($p, $v['id'], ['type' => 'start']);
+        $guesser = array_values(array_diff(ids($v), [$actor]))[0];
+        $foul = $i === 0;
+        if (!$foul) { $points[$actor]++; $points[$guesser]++; }
+        $v = game($p, $v['id'], ['type' => 'result', 'guesserId' => $guesser, 'foul' => $foul]);
+    }
+    same(totals($v), $points);
+});
+
+test('La catégorie qui explose : chrono caché, 1 point à tous sauf à qui avait la parole', function () {
+    [$p] = app();
+    $v = $p->create(['players' => FAMILY]);
+    [$lea, $noe, $maman] = ids($v);
+    $token = $p->join($v['code'], $noe)['token'];
+    $v = cmd($p, $v['id'], ['type' => 'start', 'kind' => 'single', 'games' => ['categorie']]);
+    check(in_array($v['run']['view']['category'], OnJoue\Content\Cards::CATEGORIES['enfant'], true), 'catégorie pour enfant');
+    $v = game($p, $v['id'], ['type' => 'start']);
+    $at = $v['run']['view']['explodesAt'];
+    check($at >= Clock::now() + 15000 && $at <= Clock::now() + 45000, 'explosion entre 15 et 45 s');
+    same($p->playerState($token)['run']['view']['explodesAt'], null, 'les téléphones ignorent l’heure de l’explosion');
+    throws(fn () => game($p, $v['id'], ['type' => 'explode']), '/Pas encore/');
+    $v = game($p, $v['id'], ['type' => 'next']);
+    same($v['run']['view']['turnId'], $noe);
+    Clock::$fixed = $at;
+    $v = game($p, $v['id'], ['type' => 'explode']);       // manche 1 : Noé perd
+    $v = game($p, $v['id'], ['type' => 'nextRound']);
+    same($v['run']['view']['turnId'], $noe, 'le premier à parler tourne');
+    game($p, $v['id'], ['type' => 'start']);
+    $v = game($p, $v['id'], ['type' => 'explode', 'foul' => true]); // manche 2 : répétition de Noé
+    $v = game($p, $v['id'], ['type' => 'nextRound']);
+    game($p, $v['id'], ['type' => 'start']);
+    $v = game($p, $v['id'], ['type' => 'explode', 'foul' => true]); // manche 3 : Maman
+    same($v['run']['finished'], true);
+    same(totals($v), [$lea => 3, $noe => 1, $maman => 2]);
+});
+
+test('Même idée ? : paires qui tournent, 1 point chacun si même réponse', function () {
+    [$p] = app();
+    $v = $p->create(['players' => FAMILY]);
+    $v = cmd($p, $v['id'], ['type' => 'start', 'kind' => 'single', 'games' => ['memeidee']]);
+    same($v['run']['view']['rounds'], 3);
+    $points = array_fill_keys(ids($v), 0);
+    $pairs = [];
+    foreach ([true, false, true] as $same) {
+        $pair = $v['run']['view']['pair'];
+        check($pair[0] !== $pair[1], 'deux joueurs différents');
+        $pairs[] = implode('-', $pair);
+        if ($same) foreach ($pair as $id) $points[$id]++;
+        $v = game($p, $v['id'], ['type' => 'judge', 'same' => $same]);
+    }
+    same(count(array_unique($pairs)), 3, 'trois paires différentes');
+    same(totals($v), $points);
+});
+
+test('À combien près ? : estimations secrètes, 2 points au plus proche (ex æquo compris)', function () {
+    [$p] = app();
+    $v = $p->create(['players' => FAMILY]);
+    [$lea, $noe, $maman] = ids($v);
+    $token = $p->join($v['code'], $noe)['token'];
+    $v = cmd($p, $v['id'], ['type' => 'start', 'kind' => 'single', 'games' => ['combien']]);
+    $rounds = [[[10, 14, 8], 12, [$lea, $noe]], [[5, 50, 7], 6, [$lea, $maman]], [[100, 90, 80], 99, [$lea]]];
+    foreach ($rounds as $r => [[$a, $b, $c], $real, $winners]) {
+        throws(fn () => game($p, $v['id'], ['type' => 'answers', 'values' => [$noe => 3]]), '/pas ta réponse/');
+        $p->playerAction($token, ['type' => 'answers', 'values' => [$noe => $b]]);
+        $hv = $p->get($v['id']);
+        check(!isset(((array) $hv['run']['view']['answers'])[$noe]), 'estimation du téléphone cachée à la tablette');
+        same($hv['run']['view']['answered'], [$noe]);
+        throws(fn () => game($p, $v['id'], ['type' => 'reveal', 'real' => $real]), '/Tout le monde/');
+        throws(fn () => game($p, $v['id'], ['type' => 'answers', 'values' => [$lea => -2]]), '/entier positif/');
+        game($p, $v['id'], ['type' => 'answers', 'values' => [$lea => $a, $maman => (string) $c]]);
+        $v = game($p, $v['id'], ['type' => 'reveal', 'real' => $real]);
+        $last = end($v['run']['view']['history']);
+        sort($last['winners']); sort($winners);
+        same($last['winners'], $winners, "manche " . ($r + 1));
+        if ($r < 2) $v = game($p, $v['id'], ['type' => 'nextRound']);
+    }
+    same($v['run']['finished'], true);
+    same(totals($v), [$lea => 6, $noe => 2, $maman => 2]);
+});
+
+test('Question piège : 20 secondes, mot adapté à l’âge, 2 points si le joueur tient', function () {
+    [$p] = app();
+    $v = $p->create(['players' => FAMILY]);
+    [$lea] = ids($v);
+    $v = cmd($p, $v['id'], ['type' => 'start', 'kind' => 'single', 'games' => ['piege']]);
+    $points = array_fill_keys(ids($v), 0);
+    for ($i = 0; $i < 3; $i++) {
+        $view = $v['run']['view'];
+        $actor = $view['actorId'];
+        if ($actor === $lea) same($view['word'], 'oui', 'les enfants évitent « oui »');
+        same(count($view['questions']), 3);
+        $v = game($p, $v['id'], ['type' => 'start']);
+        throws(fn () => game($p, $v['id'], ['type' => 'result', 'held' => true]), '/pas finies/');
+        $held = $i !== 1;
+        if ($held) { Clock::$fixed += 20000; $points[$actor] += 2; }
+        $v = game($p, $v['id'], ['type' => 'result', 'held' => $held]);
+    }
+    same($v['run']['finished'], true);
+    same(totals($v), $points);
+});
+
 echo "\n" . ($count - $failures) . " / $count tests réussis (" . (getenv('ONJOUE_TEST_DB') === 'pgsql' ? 'PostgreSQL' : 'SQLite') . ")\n";
 exit($failures ? 1 : 0);

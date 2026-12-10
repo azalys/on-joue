@@ -27,8 +27,8 @@ export function hostParty(root, partyId) {
   async function command(cmd) {
     try {
       const p = await api('POST', `/api/parties/${partyId}/command`, cmd);
-      poller?.setHash(p.h);
       receive(p, true);
+      poller?.setHash(p.h);
       return true;
     } catch (e) {
       toast(e.message, 'error');

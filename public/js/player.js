@@ -86,8 +86,8 @@ export function phoneScreen(root) {
   async function act(action) {
     try {
       const p = await api('POST', '/api/me/action', { token: saved.token, action });
-      poller?.setHash(p.h);
       receive(p, true);
+      poller?.setHash(p.h);
       return true;
     } catch (e) {
       if (e.status === 401) forget(e.message);
