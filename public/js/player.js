@@ -1,4 +1,4 @@
-import { h, mount, btn, nextBtn, toast, ask, avatar, AGE, store, vibrate, pts, registerPlayers } from './ui.js';
+import { h, mount, btn, nextBtn, toast, ask, avatar, AGE, store, vibrate, pts, registerPlayers, loadingScreen, crashScreen } from './ui.js';
 import { api, poll, serverClock, loadGames } from './api.js';
 import { SCREENS } from './games/index.js';
 import { ranking } from './host.js';
@@ -113,8 +113,23 @@ export function phoneScreen(root) {
   function render() {
     timers.forEach(clearInterval);
     timers = [];
-    if (!party || !games) return;
+    if (!party || !games) {
+      return mount(root, loadingScreen({
+        since: loadingSince,
+        error: lastError,
+        actions: [btn('Rejoindre à nouveau', () => forget('Rejoins la partie avec son code.'), '')],
+      }));
+    }
+    try {
+      renderGame();
+    } catch (err) {
+      mount(root, h('div.screen', null, crashScreen(err)));
+    }
+  }
+
+  function renderGame() {
     const me = party.me;
+    if (!me) throw new Error('Ton prénom n’est plus dans cette partie : rejoins-la à nouveau.');
     const header = h('div.topbar', null,
       avatar(me),
       h('div.grow', null, h('div.topbar-title', null, `Salut ${me.name} !`), h('div.topbar-sub', null, `${party.name} · ${pts(party.scores.totals[me.id] ?? 0)}`)),
@@ -160,12 +175,21 @@ export function phoneScreen(root) {
     mount(root, h('div.screen', null, online ? null : h('div.offline', null, 'Connexion perdue… reconnexion en cours'), header, body));
   }
 
-  mount(root, h('div.screen', null, h('div.stage', null, h('div.spinner'))));
-  loadGames().then((g) => ((games = g), render())).catch((e) => toast(e.message, 'error'));
+  const loadingSince = performance.now();
+  let lastError = '';
+  render();
+  // La liste des jeux est réessayée tant qu'elle n'arrive pas (un échec passager ne bloque plus l'écran).
+  const loadAllGames = () => loadGames().then((g) => ((games = g), render())).catch((e) => {
+    lastError = e.message;
+    setTimeout(loadAllGames, 2000);
+  });
+  loadAllGames();
+  const waiting = setInterval(() => (party && games ? clearInterval(waiting) : render()), 2000);
   // Chaque interrogation signale aussi au serveur que ce téléphone est connecté.
   poller = poll(`/api/me?token=${encodeURIComponent(saved.token)}`, {
     onState: receive,
     onFatal: (e) => forget(e.status === 401 ? 'Ce téléphone a été déconnecté de la partie.' : e.message),
+    onError: (e) => (lastError = e.message),
     onStatus: (ok) => {
       if (ok !== online) {
         online = ok;
@@ -175,6 +199,7 @@ export function phoneScreen(root) {
   });
   return () => {
     poller.stop();
+    clearInterval(waiting);
     timers.forEach(clearInterval);
   };
 }

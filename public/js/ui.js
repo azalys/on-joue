@@ -221,3 +221,28 @@ export function phoneWait(player, onUseTablet, what = 'joue sur son téléphone'
     onUseTablet ? btn(`Continuer sur la tablette pour ${player.name}`, onUseTablet, 'ghost') : null,
   );
 }
+
+/**
+ * Écran d'attente : un rond qui tourne, puis, si ça dure, l'erreur réelle et de quoi s'en sortir.
+ * Jamais de chargement infini muet.
+ */
+export function loadingScreen({ since, error = '', actions = [] }) {
+  const long = performance.now() - since > 6000;
+  return h('div.screen', null, h('div.stage', null,
+    h('div.spinner'),
+    long ? h('div.title', null, 'Ça met du temps à charger…') : null,
+    long ? h('p.lead', null, error ? `Dernière erreur : ${error}` : 'Le serveur ne répond pas encore. Vérifie la connexion (wifi, réseau mobile).') : null,
+    long ? h('div.actions', null, btn('🔄 Réessayer', () => location.reload(), 'primary'), actions) : null,
+  ));
+}
+
+/** Un écran qui plante ne doit pas tout bloquer : on l'explique et on propose de recharger. */
+export function crashScreen(err) {
+  console.error('Écran impossible à afficher :', err);
+  return h('div.stage', null,
+    h('div.emoji-xl', null, '😵'),
+    h('div.title', null, 'Oups, cet écran n’a pas pu s’afficher.'),
+    h('p.lead', null, String(err?.message ?? err)),
+    btn('🔄 Recharger', () => location.reload(), 'primary'),
+  );
+}

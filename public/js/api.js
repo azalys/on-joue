@@ -28,7 +28,7 @@ export async function api(method, url, body) {
  * Le serveur répond « rien de neuf » (unchanged) tant que l'empreinte h n'a pas changé.
  * 401 / 404 sont définitifs (téléphone déconnecté, partie supprimée) : on s'arrête.
  */
-export function poll(url, { onState, onFatal, onStatus, interval = 1500 }) {
+export function poll(url, { onState, onFatal, onStatus, onError, interval = 1500 }) {
   let stopped = false;
   let hash = '';
   let timer = null;
@@ -65,6 +65,7 @@ export function poll(url, { onState, onFatal, onStatus, interval = 1500 }) {
         return;
       }
       failures += 1;
+      onError?.(e);
       if (failures === 2) onStatus?.(false);
     }
     timer = setTimeout(tick, document.hidden ? interval * 4 : interval);

@@ -1,4 +1,4 @@
-import { h, mount, btn, nextBtn, toast, ask, show, avatar, registerPlayers, AGE, AGE_ORDER, youngest, names, pts, passScreen, phoneWait, plural } from './ui.js';
+import { h, mount, btn, nextBtn, toast, ask, show, avatar, registerPlayers, loadingScreen, crashScreen, AGE, AGE_ORDER, youngest, names, pts, passScreen, phoneWait, plural } from './ui.js';
 import { api, poll, serverClock, loadGames } from './api.js';
 import { SCREENS } from './games/index.js';
 import { playersForm } from './players-form.js';
@@ -49,9 +49,17 @@ export function hostParty(root, partyId) {
   function render() {
     timers.forEach(clearInterval);
     timers = [];
-    if (!party || !games) return;
+    if (!party || !games) {
+      return mount(root, loadingScreen({ since: loadingSince, error: lastError, actions: [btn('🏠 Accueil', () => (location.hash = '#/'), '')] }));
+    }
     const screen = { menu: menuScreen, game: gameScreen, scores: scoresScreen, recap: recapScreen }[party.screen] ?? menuScreen;
-    mount(root, h('div.screen', null, online ? null : h('div.offline', null, 'Connexion perdue… reconnexion en cours'), screen()));
+    let content;
+    try {
+      content = screen();
+    } catch (err) {
+      content = [topbar(party.name, ''), crashScreen(err)];
+    }
+    mount(root, h('div.screen', null, online ? null : h('div.offline', null, 'Connexion perdue… reconnexion en cours'), content));
   }
 
   // ---------- éléments communs ----------
@@ -354,13 +362,15 @@ export function hostParty(root, partyId) {
 
   // ---------- démarrage ----------
 
-  mount(root, h('div.screen', null, h('div.stage', null, h('div.spinner'))));
-  loadGames()
-    .then((g) => {
-      games = g;
-      render();
-    })
-    .catch((e) => toast(e.message, 'error'));
+  const loadingSince = performance.now();
+  let lastError = '';
+  render();
+  const loadAllGames = () => loadGames().then((g) => ((games = g), render())).catch((e) => {
+    lastError = e.message;
+    setTimeout(loadAllGames, 2000);
+  });
+  loadAllGames();
+  const waiting = setInterval(() => (party && games ? clearInterval(waiting) : render()), 2000);
   poller = poll(`/api/parties/${partyId}`, {
     onState: receive,
     onFatal: (e) => {
@@ -369,6 +379,7 @@ export function hostParty(root, partyId) {
         location.hash = '#/';
       }
     },
+    onError: (e) => (lastError = e.message),
     onStatus: (ok) => {
       if (ok !== online) {
         online = ok;
@@ -378,6 +389,7 @@ export function hostParty(root, partyId) {
   });
   return () => {
     poller.stop();
+    clearInterval(waiting);
     timers.forEach(clearInterval);
   };
 }

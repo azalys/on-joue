@@ -151,6 +151,16 @@ SQL;
         ]);
         $pdo->beginTransaction();
         try {
+            if ($pg) {
+                // Plusieurs requêtes peuvent arriver en même temps au premier lancement :
+                // une seule installe, les autres attendent puis constatent que c'est fait.
+                $pdo->query('SELECT pg_advisory_xact_lock(724315)');
+                if ($pdo->query("SELECT to_regclass('onjoue_schema') IS NOT NULL")->fetchColumn()
+                    && (int) $pdo->query('SELECT MAX(version) FROM onjoue_schema')->fetchColumn() >= self::VERSION) {
+                    $pdo->commit();
+                    return;
+                }
+            }
             foreach (array_filter(array_map('trim', explode(';', preg_replace('/^--.*$/m', '', $sql)))) as $statement) {
                 $pdo->exec($statement);
             }
