@@ -1,9 +1,13 @@
 # Utile seulement si l'hébergeur ne permet pas de faire pointer le domaine vers le dossier public/ :
 # tout est alors servi depuis public/, et le code et les données restent inaccessibles.
+# Quand le site pointe déjà vers public/ (cas recommandé), Apache lit aussi ce fichier
+# (dossier parent) : la condition sur le chemin réel évite alors toute réécriture.
 <IfModule mod_rewrite.c>
   RewriteEngine On
+  RewriteCond %{REQUEST_FILENAME} !/public/
   RewriteRule ^(src|data|tests)(/|$) - [F,L]
+  RewriteCond %{REQUEST_FILENAME} !/public/
   RewriteRule ^config(\.example)?\.php$ - [F,L]
-  RewriteCond %{REQUEST_URI} !/public/
+  RewriteCond %{REQUEST_FILENAME} !/public/
   RewriteRule ^(.*)$ public/$1 [L]
 </IfModule>
