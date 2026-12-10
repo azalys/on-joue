@@ -263,6 +263,7 @@ export function hostParty(root, partyId) {
         });
       },
     };
+    if (!SCREENS[run.gameId]) throw new Error('Cet appareil a une ancienne version de l’appli : recharge la page.');
     const body = SCREENS[run.gameId].host(ctx);
     return [
       topbar(`${meta.emoji} ${meta.name}`, sub, quit),

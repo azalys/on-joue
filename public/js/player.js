@@ -156,6 +156,7 @@ export function phoneScreen(root) {
         interval: (fn, ms) => timers.push(setInterval(fn, ms)),
       };
       const meta = games[party.run.gameId];
+      if (!SCREENS[party.run.gameId] || !meta) throw new Error('Ce téléphone a une ancienne version de l’appli : recharge la page.');
       body = [h('p.muted', { style: { textAlign: 'center' } }, `${meta.emoji} ${meta.name}`), SCREENS[party.run.gameId].player(ctx)];
     } else if (party.screen === 'scores' || party.screen === 'recap') {
       const rows = ranking(party.players, party.scores.totals);

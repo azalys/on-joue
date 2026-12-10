@@ -105,6 +105,8 @@ echo "  ✔ fichiers envoyés"
 # Numéro de version dans l'adresse de la feuille de style : impossible de recevoir l'ancienne (cache, Cloudflare).
 VERSION="$(git rev-parse --short HEAD 2>/dev/null || echo x)-$(date +%s)"
 remote "sed -i 's/?v=[A-Za-z0-9-]*\"/?v=$VERSION\"/g' '$DEPLOY_PATH/public/index.html'"
+# Même numéro sur chaque import entre fichiers JavaScript : jamais de mélange ancienne / nouvelle version.
+remote "find '$DEPLOY_PATH/public/js' -name '*.js' -exec sed -i -E \"s#(from '\\.{1,2}/[^']+\\.js)(\\?v=[A-Za-z0-9-]*)?'#\\1?v=$VERSION'#g\" {} +"
 echo "  ✔ version $VERSION"
 
 echo "▶ Configuration (config.php)"
