@@ -4,7 +4,6 @@ deploy.env
 
 # Dépendances et fichiers générés
 node_modules/
-vendor/
 *.log
 
 # Système
