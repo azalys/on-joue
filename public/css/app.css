@@ -524,3 +524,19 @@ table.recap td.tot { font-weight: 950; font-size: 1.3rem; }
 /* bombe de « La catégorie qui explose » : elle tremble sans donner l'heure */
 .pulse-bomb { animation: bomb 0.9s ease-in-out infinite; }
 @keyframes bomb { 0%, 100% { transform: rotate(-6deg) scale(1); } 50% { transform: rotate(6deg) scale(1.08); } }
+
+/* capsule : panneau des souvenirs (même style que la liste des parties) */
+.capsule-panel { display: flex; flex-direction: column; gap: 14px; }
+.capsule-head { display: flex; align-items: center; gap: 14px; }
+.capsule-head-icon { flex: none; width: 56px; height: 56px; border-radius: 16px; background: #fff3e3; display: grid; place-items: center; font-size: 2rem; }
+.capsule-head-title { font-size: 1.3rem; font-weight: 900; line-height: 1.2; }
+.entry-list { display: flex; flex-direction: column; gap: 8px; }
+.entry-row { display: flex; align-items: stretch; background: #fffaf3; border: 2px solid var(--line); border-radius: 16px; overflow: hidden; }
+.entry-icon { flex: none; width: 48px; display: grid; place-items: center; font-size: 1.4rem; }
+.entry-text { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; padding: 8px 0; text-align: left; }
+.entry-text b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.entry-text small { color: var(--muted); font-weight: 600; font-size: 0.85rem; }
+.entry-del { flex: none; width: 50px; border: 0; border-left: 2px solid var(--line); background: transparent; cursor: pointer; opacity: 0.55; font-size: 1.05rem; touch-action: manipulation; }
+.entry-del:hover, .entry-del:focus-visible { opacity: 1; background: #ffe9e9; }
+.capsule-date { display: flex; align-items: center; gap: 12px; text-align: left; background: #eef2ff; border-radius: 16px; padding: 12px 14px; }
+.capsule-date b { color: var(--blue-d); }

@@ -171,20 +171,36 @@ export function capsuleScreen(root, demo) {
         h('textarea.input', { placeholder: k.placeholder, maxlength: 1000, value: form.text, oninput: (e) => (form.text = e.target.value) }),
         nextBtn(`Glisser dans la capsule ${k.emoji}`, addEntry, { cls: 'primary' }),
       ),
-      h('div.card.capsule-box', null,
-        h('div.emoji-xl', null, '📦'),
-        h('div.big-text', null, c.entryCount ? `${plural(c.entryCount, 'souvenir', 'souvenirs')} dans la capsule` : 'La capsule est vide'),
+      h('div.card.capsule-panel', null,
+        h('div.capsule-head', null,
+          h('span.capsule-head-icon', { 'aria-hidden': 'true' }, '📦'),
+          h('div', null,
+            h('div.capsule-head-title', null, c.entryCount ? `${plural(c.entryCount, 'souvenir', 'souvenirs')} dans la capsule` : 'La capsule est vide'),
+            h('div.small.muted', null, 'Le contenu reste secret jusqu’à l’ouverture.'),
+          ),
+        ),
         c.entries.length
-          ? h('div.col', { style: { width: '100%' } }, c.entries.map((e) => h('div.player-line', null,
-              h('span', { style: { fontSize: '1.6rem' } }, KINDS[e.kind].emoji),
-              h('div.grow', null, h('b', null, e.author), h('div.small.muted', null, `${KINDS[e.kind].label} · contenu secret 🔒`)),
-              btn('✖', async () => {
-                if (await ask(`Retirer ce souvenir de ${e.author} ?`, { yes: 'Retirer', yesCls: 'red' })) call('DELETE', `/api/capsule/entries/${e.id}${q}`);
-              }, 'small icon', { 'aria-label': `Retirer le souvenir de ${e.author}` }),
+          ? h('div.entry-list', null, c.entries.map((e) => h('div.entry-row', null,
+              h('span.entry-icon', { 'aria-hidden': 'true' }, KINDS[e.kind].emoji),
+              h('div.entry-text', null, h('b', null, e.author), h('small', null, `${KINDS[e.kind].label} · contenu secret 🔒`)),
+              h('button.entry-del', {
+                type: 'button',
+                title: 'Retirer',
+                'aria-label': `Retirer le souvenir de ${e.author}`,
+                onclick: async () => {
+                  if (await ask(`Retirer ce souvenir de ${e.author} ?`, { yes: 'Retirer', yesCls: 'red' })) call('DELETE', `/api/capsule/entries/${e.id}${q}`);
+                },
+              }, '🗑️'),
             )))
-          : h('p.muted', null, 'Chacun peut ajouter un message, une photo ou une prédiction. Le contenu reste secret jusqu’à l’ouverture.'),
-        h('p.lead', null, 'Si vous la scellez maintenant, elle s’ouvrira le ', h('b', null, fmtDateTime(state.opensAtPreview)), '.'),
-        nextBtn('Sceller la capsule 🔒', () => seal(), { cls: 'blue big', disabled: !c.entryCount }),
+          : h('p.muted', { style: { margin: '6px 0 0' } }, 'Chacun peut ajouter un message, une photo ou une prédiction.'),
+        h('div.capsule-date', null,
+          h('span', { 'aria-hidden': 'true', style: { fontSize: '1.6rem' } }, '🗓️'),
+          h('div', null,
+            h('div.small.muted', null, 'Si vous la scellez maintenant, elle s’ouvrira'),
+            h('b', null, demo ? `dans ${plural(Math.max(1, Math.round((state.opensAtPreview - state.serverNow) / 60000)), 'minute', 'minutes')}, ${fmtDateTime(state.opensAtPreview)}` : `le ${fmtDateTime(state.opensAtPreview)}`),
+          ),
+        ),
+        nextBtn('Sceller la capsule 🔒', () => seal(), { cls: 'blue big block', disabled: !c.entryCount }),
       ),
     );
   }
