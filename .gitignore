@@ -1,6 +1,7 @@
 # Configuration locale et secrets (jamais dans le dépôt)
 .env
 deploy.env
+config.php
 
 # Dépendances et fichiers générés
 node_modules/

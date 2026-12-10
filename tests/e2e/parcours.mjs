@@ -1,5 +1,6 @@
 // Parcours complet dans un vrai navigateur : tablette (paysage) + téléphone (portrait).
-// Lancement : npm run e2e   (nécessite Playwright et Chromium installés)
+// Lancement : node tests/e2e/parcours.mjs   (nécessite PHP 8.1+, Node, Playwright et Chromium)
+// Le serveur PHP intégré est démarré avec un code familial pour tester aussi l'accès protégé.
 // Captures d'écran : tests/e2e/captures/ (ou dossier indiqué par E2E_SHOTS)
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -26,26 +27,62 @@ const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'onjoue-e2e-'));
 const PORT = 3400 + Math.floor(Math.random() * 400);
 const BASE = `http://127.0.0.1:${PORT}`;
 const DEMO_SECONDS = 4;
+const FAMILY_CODE = 'Soleil';
 
 async function startServer() {
-  const proc = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'server/index.js'], {
+  const proc = spawn(process.env.PHP ?? 'php', ['-S', `127.0.0.1:${PORT}`, '-t', 'public'], {
     cwd: root,
-    env: { ...process.env, PORT: String(PORT), HOST: '127.0.0.1', ONJOUE_DATA_DIR: dataDir, ONJOUE_DEMO_CAPSULE_SECONDS: String(DEMO_SECONDS) },
-    stdio: ['ignore', 'pipe', 'inherit'],
+    env: {
+      ...process.env,
+      PHP_CLI_SERVER_WORKERS: '4',
+      ONJOUE_DATA_DIR: dataDir,
+      ONJOUE_DEMO_CAPSULE_SECONDS: String(DEMO_SECONDS),
+      ONJOUE_ACCESS_CODE: FAMILY_CODE,
+    },
+    stdio: ['ignore', 'ignore', 'pipe'],
+    detached: true, // groupe de processus : on arrête aussi les workers PHP
   });
-  await new Promise((resolve, reject) => {
-    proc.stdout.on('data', (d) => d.toString().includes('prêt') && resolve());
-    proc.on('exit', (c) => reject(new Error(`serveur arrêté (${c})`)));
+  let exited = false;
+  proc.on('exit', () => (exited = true));
+  for (let i = 0; i < 50 && !exited; i++) {
+    try {
+      if ((await fetch(`${BASE}/api.php?r=%2Ftime`)).ok) return proc;
+    } catch {
+      /* pas encore prêt */
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error('Le serveur PHP n’a pas démarré');
+}
+function stopServer(proc) {
+  return new Promise((resolve) => {
+    proc.once('exit', resolve);
+    try {
+      process.kill(-proc.pid, 'SIGTERM');
+    } catch {
+      proc.kill();
+    }
   });
-  return proc;
 }
 let server = await startServer();
+
+// Appels directs à l'API (hors navigateur), avec le cookie du code familial.
+const apiUrl = (p) => {
+  const [route, query] = p.split('?');
+  return `${BASE}/api.php?r=${encodeURIComponent(route)}${query ? `&${query}` : ''}`;
+};
+let familyCookie = '';
+const call = (p, init = {}) => fetch(apiUrl(p), { ...init, headers: { ...(init.headers ?? {}), cookie: familyCookie } });
+const getJson = async (p) => (await call(p)).json();
+assert.equal((await fetch(apiUrl('/parties'))).status, 401, 'sans code familial, la liste des parties est refusée');
+const login = await fetch(apiUrl('/auth'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: FAMILY_CODE }) });
+familyCookie = login.headers.get('set-cookie').split(';')[0];
 
 const browser = await chromium.launch();
 const errors = [];
 function watch(page, name) {
   page.on('pageerror', (e) => errors.push(`[${name}] ${e.message}`));
-  page.on('console', (m) => m.type() === 'error' && !m.text().includes('403') && errors.push(`[${name}] ${m.text()}`));
+  page.on('console', (m) => m.type() === 'error' && !/\b(401|403)\b/.test(m.text()) && errors.push(`[${name}] ${m.text()}`));
   return page;
 }
 const tabletCtx = await browser.newContext({ viewport: { width: 1180, height: 820 }, hasTouch: true });
@@ -68,6 +105,14 @@ try {
   // ---------- création de la partie ----------
   step('Création de la partie sur la tablette');
   await tablet.goto(BASE);
+  await see(tablet, 'Code familial');
+  await shot(tablet, 'code-familial');
+  await tablet.locator('input.code').fill('mauvais');
+  await tap(tablet, /Entrer/);
+  await see(tablet, 'Ce n’est pas le bon code');
+  await tablet.locator('input.code').fill(FAMILY_CODE.toLowerCase());
+  await tap(tablet, /Entrer/);
+  await see(tablet, 'Reprendre une partie');
   await shot(tablet, 'accueil-tablette');
   await tap(tablet, /Nouvelle partie/);
   await tap(tablet, '3 joueurs');
@@ -87,8 +132,9 @@ try {
   // ---------- un téléphone rejoint avec le code ----------
   step(`Noé rejoint la partie ${code} avec son téléphone`);
   await phone.goto(BASE);
+  await see(phone, 'Tu veux juste jouer sur ton téléphone ?');
   await shot(phone, 'accueil-telephone');
-  await tap(phone, /Rejoindre avec un code/);
+  await tap(phone, /Rejoindre une partie/);
   await phone.locator('input.code').fill(code.toLowerCase());
   await tap(phone, /Valider/);
   await tap(phone, /Noé/);
@@ -152,6 +198,8 @@ try {
     await page.mouse.up();
   };
   const playTurn = async (page) => {
+    // Le téléphone se met à jour par interrogation régulière : attendre l'écran du tour.
+    await page.locator('canvas, .stage input.input').first().waitFor({ state: 'visible', timeout: 5000 });
     await page.waitForTimeout(200);
     if (await page.locator('canvas').count()) {
       await drawOn(page);
@@ -180,6 +228,8 @@ try {
     } else if (await tablet.getByText('📱 Noé joue sur son téléphone').count()) {
       await shot(phone, 'dessin-telephone');
       await playTurn(phone);
+      // La tablette se met à jour à la prochaine interrogation (≤ 1,5 s).
+      await tablet.getByText('📱 Noé joue sur son téléphone').waitFor({ state: 'hidden', timeout: 5000 });
     }
   }
   await see(tablet, 'Le train entre en gare');
@@ -245,7 +295,7 @@ try {
   await tap(tablet, /Valider/);
   await tap(tablet, /Voir les scores/);
   await shot(tablet, 'scores-plateau');
-  const totals = await (await fetch(`${BASE}/api/parties`)).json();
+  const totals = await getJson('/parties');
   assert.equal(totals.length, 1);
 
   // ---------- capsule temporelle ----------
@@ -274,19 +324,21 @@ try {
   await tap(tablet, /🔒 Sceller/);
   await see(tablet, 'La capsule est scellée');
   await shot(tablet, 'capsule-scellee');
-  const demo = await (await fetch(`${BASE}/api/capsule?demo=1`)).json();
+  const demo = await getJson('/capsule?demo=1');
   const photoId = demo.capsule.entries.find((e) => e.kind === 'photo').id;
-  assert.equal((await fetch(`${BASE}/api/capsules/${demo.capsule.id}/content`)).status, 403);
-  assert.equal((await fetch(`${BASE}/api/capsules/${demo.capsule.id}/photos/${photoId}`)).status, 403);
+  assert.equal((await call(`/capsules/${demo.capsule.id}/content`)).status, 403);
+  assert.equal((await call(`/capsules/${demo.capsule.id}/photos/${photoId}`)).status, 403);
 
   // Une tablette dont l'horloge avance de 2 ans ne peut pas ouvrir la capsule.
-  const timeTravel = watch(await (await browser.newContext({ viewport: { width: 1180, height: 820 } })).newPage(), 'horloge modifiée');
+  const travelCtx = await browser.newContext({ viewport: { width: 1180, height: 820 } });
+  await travelCtx.addCookies([{ name: familyCookie.split('=')[0], value: familyCookie.split('=')[1], url: BASE }]);
+  const timeTravel = watch(await travelCtx.newPage(), 'horloge modifiée');
   await timeTravel.clock.install({ time: new Date(Date.now() + 2 * 365 * 86400_000) });
   await timeTravel.goto(`${BASE}/#/capsule/demo`);
   await see(timeTravel, 'La capsule est scellée');
   await timeTravel.waitForTimeout(1500);
   assert.equal(await timeTravel.getByRole('button', { name: /Ouvrir la capsule/ }).count(), 0, 'pas de bouton d’ouverture avant la date serveur');
-  const forced = await timeTravel.evaluate(async () => (await fetch('/api/capsule/open?demo=1', { method: 'POST' })).status);
+  const forced = await timeTravel.evaluate(async () => (await fetch('api.php?r=%2Fcapsule%2Fopen&demo=1', { method: 'POST' })).status);
   assert.equal(forced, 403);
   await shot(timeTravel, 'capsule-horloge-modifiee');
 
@@ -303,26 +355,29 @@ try {
   step('Capsule familiale : date d’ouverture un an plus tard');
   await tablet.goto(`${BASE}/#/capsule`);
   await see(tablet, 'La capsule est vide');
-  const fam = await (await fetch(`${BASE}/api/capsule`)).json();
+  const fam = await getJson('/capsule');
   const expected = new Date(fam.serverNow);
   expected.setFullYear(expected.getFullYear() + 1);
   assert.ok(Math.abs(fam.opensAtPreview - expected.getTime()) < 5000);
 
   // ---------- capsule et accueil sur téléphone ----------
+  // Sur un téléphone sans code familial, la capsule demande le code puis y revient.
   await phone.goto(`${BASE}/#/capsule`);
+  await see(phone, 'Code familial');
+  await phone.locator('input.code').fill(FAMILY_CODE);
+  await tap(phone, /Entrer/);
   await see(phone, 'Ajouter un souvenir');
   await shot(phone, 'capsule-telephone');
 
   // Sauvegarde : un redémarrage complet du serveur conserve la partie.
   step('Persistance après redémarrage du serveur');
-  const before = await (await fetch(`${BASE}/api/parties/${totals[0].id}`)).json();
-  server.kill();
-  await new Promise((r) => server.once('exit', r));
+  const before = await getJson(`/parties/${totals[0].id}`);
+  await stopServer(server);
   server = await startServer();
-  const after = await (await fetch(`${BASE}/api/parties/${totals[0].id}`)).json();
+  const after = await getJson(`/parties/${totals[0].id}`);
   assert.deepEqual(after.scores, before.scores, 'scores conservés');
   assert.equal(after.players.length, 3);
-  assert.equal((await (await fetch(`${BASE}/api/capsule?demo=1`)).json()).archive.length, 1, 'capsule de démo ouverte conservée');
+  assert.equal((await getJson('/capsule?demo=1')).archive.length, 1, 'capsule de démo ouverte conservée');
   await tablet.goto(`${BASE}/#/partie/${totals[0].id}`);
   await see(tablet, 'Après « Le plateau disparu »');
   await see(phone, 'Ajouter un souvenir');
@@ -337,6 +392,6 @@ try {
   process.exitCode = 1;
 } finally {
   await browser.close();
-  server.kill();
+  await stopServer(server);
   fs.rmSync(dataDir, { recursive: true, force: true });
 }

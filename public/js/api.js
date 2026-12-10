@@ -1,7 +1,15 @@
+/** '/api/parties/x?h=1' -> 'api.php?r=%2Fparties%2Fx&h=1' (fonctionne aussi dans un sous-dossier). */
+export function apiUrl(url) {
+  if (!url.startsWith('/api/')) return url;
+  const [path, query] = url.slice(4).split('?');
+  return `api.php?r=${encodeURIComponent(path)}${query ? `&${query}` : ''}`;
+}
+
 export async function api(method, url, body) {
   let res;
   try {
-    res = await fetch(url, {
+    res = await fetch(apiUrl(url), {
+      credentials: 'same-origin',
       method,
       headers: body ? { 'Content-Type': 'application/json' } : {},
       body: body ? JSON.stringify(body) : undefined,
@@ -10,21 +18,56 @@ export async function api(method, url, body) {
     throw Object.assign(new Error('Pas de connexion avec le serveur.'), { status: 0 });
   }
   const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && data.needCode) window.dispatchEvent(new CustomEvent('onjoue:needcode'));
   if (!res.ok) throw Object.assign(new Error(data.error || 'Oups, une erreur est survenue.'), { status: res.status, data });
   return data;
 }
 
-/** Abonnement temps réel (Server-Sent Events) ; reconnexion automatique. */
-export function listen(url, { onState, onRevoked, onStatus }) {
-  const es = new EventSource(url);
-  es.addEventListener('state', (e) => onState(JSON.parse(e.data)));
-  es.addEventListener('revoked', () => {
-    es.close();
-    onRevoked?.();
-  });
-  es.onopen = () => onStatus?.(true);
-  es.onerror = () => onStatus?.(false);
-  return () => es.close();
+/**
+ * Mise à jour régulière : l'écran redemande l'état toutes les 1,5 s.
+ * Le serveur répond « rien de neuf » (unchanged) tant que l'empreinte h n'a pas changé.
+ * 401 / 404 sont définitifs (téléphone déconnecté, partie supprimée) : on s'arrête.
+ */
+export function poll(url, { onState, onFatal, onStatus, interval = 1500 }) {
+  let stopped = false;
+  let hash = '';
+  let timer = null;
+  let failures = 0;
+  async function tick() {
+    if (stopped) return;
+    try {
+      const data = await api('GET', `${url}${url.includes('?') ? '&' : '?'}h=${hash}`);
+      if (stopped) return;
+      serverClock.sync(data.serverNow);
+      if (!data.unchanged) {
+        hash = data.h;
+        onState(data);
+      }
+      if (failures) onStatus?.(true);
+      failures = 0;
+    } catch (e) {
+      if (stopped) return;
+      if (e.status === 401 || e.status === 404) {
+        stopped = true;
+        onFatal?.(e);
+        return;
+      }
+      failures += 1;
+      if (failures === 2) onStatus?.(false);
+    }
+    timer = setTimeout(tick, document.hidden ? interval * 4 : interval);
+  }
+  tick();
+  return {
+    stop() {
+      stopped = true;
+      clearTimeout(timer);
+    },
+    /** Après une action : l'empreinte de la réponse évite de renvoyer la même vue. */
+    setHash(h) {
+      if (h) hash = h;
+    },
+  };
 }
 
 /**

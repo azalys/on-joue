@@ -1,5 +1,5 @@
 import { h, mount, btn, nextBtn, toast, ask, show, avatar, registerPlayers, AGE, AGE_ORDER, youngest, names, pts, passScreen, phoneWait, plural } from './ui.js';
-import { api, listen, serverClock, loadGames } from './api.js';
+import { api, poll, serverClock, loadGames } from './api.js';
 import { SCREENS } from './games/index.js';
 import { playersForm } from './players-form.js';
 
@@ -17,6 +17,7 @@ export function hostParty(root, partyId) {
   let online = true;
   const locals = new Map(); // état local d'écran, par jeu lancé
   const ui = { sub: null, picks: [] }; // sous-écrans du menu
+  let poller = null;
 
   const localFor = (runId) => {
     if (!locals.has(runId)) locals.set(runId, { unlocked: new Set() });
@@ -25,7 +26,9 @@ export function hostParty(root, partyId) {
 
   async function command(cmd) {
     try {
-      receive(await api('POST', `/api/parties/${partyId}/command`, cmd), true);
+      const p = await api('POST', `/api/parties/${partyId}/command`, cmd);
+      poller?.setHash(p.h);
+      receive(p, true);
       return true;
     } catch (e) {
       toast(e.message, 'error');
@@ -35,7 +38,7 @@ export function hostParty(root, partyId) {
 
   function receive(p, force = false) {
     serverClock.sync(p.serverNow);
-    const key = JSON.stringify({ ...p, serverNow: 0 });
+    const key = JSON.stringify({ ...p, serverNow: 0, h: 0 });
     if (!force && key === lastKey) return;
     lastKey = key;
     party = p;
@@ -358,8 +361,14 @@ export function hostParty(root, partyId) {
       render();
     })
     .catch((e) => toast(e.message, 'error'));
-  const stop = listen(`/api/parties/${partyId}/events`, {
+  poller = poll(`/api/parties/${partyId}`, {
     onState: receive,
+    onFatal: (e) => {
+      if (e.status === 404) {
+        toast('Cette partie n’existe plus.', 'error');
+        location.hash = '#/';
+      }
+    },
     onStatus: (ok) => {
       if (ok !== online) {
         online = ok;
@@ -367,16 +376,8 @@ export function hostParty(root, partyId) {
       }
     },
   });
-  // Partie inconnue : retour à l'accueil.
-  api('GET', `/api/parties/${partyId}`).catch((e) => {
-    if (e.status === 404) {
-      stop();
-      toast('Cette partie n’existe plus.', 'error');
-      location.hash = '#/';
-    }
-  });
   return () => {
-    stop();
+    poller.stop();
     timers.forEach(clearInterval);
   };
 }

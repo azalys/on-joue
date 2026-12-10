@@ -1,5 +1,5 @@
 import { h, mount, btn, nextBtn, toast, ask, avatar, AGE, store, vibrate, pts, registerPlayers } from './ui.js';
-import { api, listen, serverClock, loadGames } from './api.js';
+import { api, poll, serverClock, loadGames } from './api.js';
 import { SCREENS } from './games/index.js';
 import { ranking } from './host.js';
 
@@ -75,6 +75,7 @@ export function phoneScreen(root) {
   let lastTurnKey = '';
   let online = true;
   const locals = new Map();
+  let poller = null;
 
   const forget = (message) => {
     store.set(PHONE_KEY, null);
@@ -84,7 +85,9 @@ export function phoneScreen(root) {
 
   async function act(action) {
     try {
-      receive(await api('POST', '/api/me/action', { token: saved.token, action }), true);
+      const p = await api('POST', '/api/me/action', { token: saved.token, action });
+      poller?.setHash(p.h);
+      receive(p, true);
       return true;
     } catch (e) {
       if (e.status === 401) forget(e.message);
@@ -95,7 +98,7 @@ export function phoneScreen(root) {
 
   function receive(p, force = false) {
     serverClock.sync(p.serverNow);
-    const key = JSON.stringify({ ...p, serverNow: 0 });
+    const key = JSON.stringify({ ...p, serverNow: 0, h: 0 });
     if (!force && key === lastKey) return;
     lastKey = key;
     party = p;
@@ -159,12 +162,10 @@ export function phoneScreen(root) {
 
   mount(root, h('div.screen', null, h('div.stage', null, h('div.spinner'))));
   loadGames().then((g) => ((games = g), render())).catch((e) => toast(e.message, 'error'));
-  api('GET', `/api/me?token=${encodeURIComponent(saved.token)}`)
-    .then((p) => receive(p))
-    .catch((e) => e.status === 401 && forget(e.message));
-  const stop = listen(`/api/me/events?token=${encodeURIComponent(saved.token)}`, {
+  // Chaque interrogation signale aussi au serveur que ce téléphone est connecté.
+  poller = poll(`/api/me?token=${encodeURIComponent(saved.token)}`, {
     onState: receive,
-    onRevoked: () => forget('Ce téléphone a été déconnecté de la partie.'),
+    onFatal: (e) => forget(e.status === 401 ? 'Ce téléphone a été déconnecté de la partie.' : e.message),
     onStatus: (ok) => {
       if (ok !== online) {
         online = ok;
@@ -173,7 +174,7 @@ export function phoneScreen(root) {
     },
   });
   return () => {
-    stop();
+    poller.stop();
     timers.forEach(clearInterval);
   };
 }

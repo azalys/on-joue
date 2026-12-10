@@ -104,6 +104,48 @@ function newParty(root) {
   render();
 }
 
+// ---------- code familial ----------
+
+function accessScreen(root) {
+  const input = h('input.input.code', { type: 'password', maxlength: 40, placeholder: '••••', autocomplete: 'current-password', 'aria-label': 'Code familial', style: { letterSpacing: '0.2em' } });
+  const submit = async () => {
+    try {
+      await api('POST', '/api/auth', { code: input.value });
+      location.hash = sessionStorage.getItem('onjoue.after') || '#/';
+      sessionStorage.removeItem('onjoue.after');
+    } catch (e) {
+      toast(e.message, 'error');
+      input.select();
+    }
+  };
+  input.addEventListener('keydown', (e) => e.key === 'Enter' && submit());
+  mount(root, h('div.screen', null,
+    h('div.stage', null,
+      h('div.logo', null, 'On joue ', h('span', null, '!')),
+      h('div.title', null, '🔐 Code familial'),
+      h('p.lead', null, 'Tape le code de la famille pour créer des parties et ouvrir la capsule. Il est retenu sur cet appareil.'),
+      input,
+      btn('Entrer ➜', submit, 'primary big'),
+      h('div.card.col', { style: { maxWidth: '520px', textAlign: 'center' } },
+        h('b', null, '📱 Tu veux juste jouer sur ton téléphone ?'),
+        h('p.muted', null, 'Pas besoin du code familial : le code de la partie affiché sur la tablette suffit.'),
+        btn('Rejoindre une partie', () => (location.hash = '#/rejoindre'), 'blue'),
+      ),
+    ),
+  ));
+  input.focus();
+}
+
+window.addEventListener('onjoue:needcode', () => {
+  if (location.hash.startsWith('#/acces')) return;
+  try {
+    sessionStorage.setItem('onjoue.after', location.hash || '#/');
+  } catch {
+    /* ignore */
+  }
+  location.hash = '#/acces';
+});
+
 // ---------- routeur ----------
 
 const routes = [
@@ -113,6 +155,7 @@ const routes = [
   [/^#\/rejoindre(?:\/(\w+))?$/, (m) => joinScreen(root, m[1])],
   [/^#\/telephone$/, () => phoneScreen(root)],
   [/^#\/capsule(?:\/(demo))?$/, (m) => capsuleScreen(root, m[1] === 'demo')],
+  [/^#\/acces$/, () => accessScreen(root)],
 ];
 
 let cleanup = null;

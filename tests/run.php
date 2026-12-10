@@ -1,0 +1,370 @@
+<?php
+declare(strict_types=1);
+
+// Tests des règles, des scores et de la capsule. Lancement : php tests/run.php
+// Sur PostgreSQL (base de test vidée à chaque test !) :
+//   ONJOUE_TEST_DB=pgsql ONJOUE_DB_HOST=… ONJOUE_DB_NAME=… ONJOUE_DB_USER=… ONJOUE_DB_PASSWORD=… php tests/run.php
+
+require dirname(__DIR__) . '/src/bootstrap.php';
+
+use OnJoue\Capsule;
+use OnJoue\Clock;
+use OnJoue\Content\Missions;
+use OnJoue\Db;
+use OnJoue\HttpError;
+use OnJoue\Parties;
+
+date_default_timezone_set('Europe/Paris');
+
+$failures = 0;
+$count = 0;
+
+function check(bool $ok, string $message): void
+{
+    if (!$ok) throw new RuntimeException($message);
+}
+
+function same($actual, $expected, string $message = ''): void
+{
+    if ($actual !== $expected) {
+        throw new RuntimeException(($message ? "$message : " : '') . 'attendu ' . var_export($expected, true) . ', obtenu ' . var_export($actual, true));
+    }
+}
+
+function throws(callable $fn, string $pattern): void
+{
+    try {
+        $fn();
+    } catch (HttpError $e) {
+        if (!preg_match($pattern, $e->getMessage())) throw new RuntimeException("Message inattendu : {$e->getMessage()}");
+        return;
+    }
+    throw new RuntimeException("Aucune erreur levée (attendu $pattern)");
+}
+
+function test(string $name, callable $fn): void
+{
+    global $failures, $count;
+    $count++;
+    try {
+        $fn();
+        echo "✔ $name\n";
+    } catch (Throwable $e) {
+        $failures++;
+        echo "✘ $name\n    {$e->getMessage()}\n    {$e->getFile()}:{$e->getLine()}\n";
+    }
+}
+
+/** Application en mémoire avec une horloge figée. */
+function app(): array
+{
+    mt_srand(42);
+    Clock::$fixed = (int) (new DateTimeImmutable('2026-12-10 20:00:00'))->format('U') * 1000;
+    $dir = sys_get_temp_dir() . '/onjoue-test-' . bin2hex(random_bytes(4));
+    mkdir($dir);
+    if (getenv('ONJOUE_TEST_DB') === 'pgsql') {
+        $cfg = onjoue_config()['db'];
+        $cfg['driver'] = 'pgsql';
+        $raw = new PDO(sprintf('pgsql:host=%s;port=%d;dbname=%s', $cfg['host'], (int) $cfg['port'], $cfg['name']), $cfg['user'], $cfg['password']);
+        $raw->exec('DROP TABLE IF EXISTS capsule_entries, capsules, devices, score_events, parties, families CASCADE');
+        $db = Db::connect($cfg, $dir);
+    } else {
+        $db = Db::open(':memory:');
+    }
+    return [new Parties($db), new Capsule($db, $dir, 60000)];
+}
+
+const FAMILY = [['name' => 'Léa', 'age' => 'enfant'], ['name' => 'Noé', 'age' => 'ado'], ['name' => 'Maman', 'age' => 'adulte']];
+
+function ids(array $v): array
+{
+    return array_column($v['players'], 'id');
+}
+
+function game(Parties $p, string $id, array $action): array
+{
+    return json_decode(json_encode($p->command($id, ['type' => 'game', 'action' => $action])), true);
+}
+
+function cmd(Parties $p, string $id, array $cmd): array
+{
+    return json_decode(json_encode($p->command($id, $cmd)), true);
+}
+
+function totals(array $v): array
+{
+    return (array) $v['scores']['totals'];
+}
+
+test('création : prénoms et âges obligatoires, pas de doublon', function () {
+    [$p] = app();
+    throws(fn () => $p->create(['players' => [['name' => 'Léa', 'age' => 'enfant']]]), '/au moins 2/');
+    throws(fn () => $p->create(['players' => [['name' => 'Léa', 'age' => 'enfant'], ['name' => 'léa', 'age' => 'ado']]]), '/Deux joueurs/');
+    throws(fn () => $p->create(['players' => [['name' => 'Léa', 'age' => 'enfant'], ['name' => 'Tom', 'age' => '12 ans']]]), '/Enfant, Ado ou Adulte/');
+    $v = $p->create(['players' => FAMILY]);
+    check((bool) preg_match('/^[A-Z]{4}$/', $v['code']), 'code à 4 lettres');
+    same($v['screen'], 'menu');
+    same(array_column($v['players'], 'age'), ['enfant', 'ado', 'adulte']);
+    same($v['name'], 'Soirée du 10 décembre');
+});
+
+test('Mission secrète : mission adaptée à l’âge, 2 changements max, 2 points par réussite', function () {
+    [$p] = app();
+    $v = $p->create(['players' => FAMILY]);
+    [$lea, $noe, $maman] = ids($v);
+    $v = cmd($p, $v['id'], ['type' => 'start', 'kind' => 'single', 'games' => ['mission']]);
+    $secrets = $v['run']['view']['secrets'];
+    check(in_array($secrets[$lea]['text'], Missions::LIST['enfant'], true), 'mission enfant');
+    check(in_array($secrets[$noe]['text'], Missions::LIST['ado'], true), 'mission ado');
+    check(in_array($secrets[$maman]['text'], Missions::LIST['adulte'], true), 'mission adulte');
+    game($p, $v['id'], ['type' => 'change', 'playerId' => $lea]);
+    $v = game($p, $v['id'], ['type' => 'change', 'playerId' => $lea]);
+    same($v['run']['view']['secrets'][$lea]['changesLeft'], 0);
+    throws(fn () => game($p, $v['id'], ['type' => 'change', 'playerId' => $lea]), '/Plus de changement/');
+    throws(fn () => game($p, $v['id'], ['type' => 'startReveal']), '/pas encore sa mission/');
+    foreach ([$lea, $noe, $maman] as $id) $v = game($p, $v['id'], ['type' => 'accept', 'playerId' => $id]);
+    same($v['run']['view']['phase'], 'meal');
+    $v = game($p, $v['id'], ['type' => 'startReveal']);
+    same($v['run']['view']['reveal']['text'], null, 'mission cachée avant « Révéler »');
+    foreach ([true, false, true] as $ok) {
+        $v = game($p, $v['id'], ['type' => 'show']);
+        check($v['run']['view']['reveal']['text'] !== null, 'mission révélée');
+        $v = game($p, $v['id'], ['type' => 'judge', 'success' => $ok]);
+    }
+    same($v['run']['finished'], true);
+    same(totals($v), [$lea => 2, $noe => 0, $maman => 2]);
+});
+
+test('Mission secrète : la tablette ne reçoit pas la mission d’un joueur sur téléphone', function () {
+    [$p] = app();
+    $v = $p->create(['players' => FAMILY]);
+    [$lea, $noe] = ids($v);
+    $token = $p->join($v['code'], $noe)['token'];
+    $v = cmd($p, $v['id'], ['type' => 'start', 'kind' => 'single', 'games' => ['mission']]);
+    check(isset($v['run']['view']['secrets'][$lea]), 'secret de Léa visible sur la tablette');
+    check(!isset($v['run']['view']['secrets'][$noe]), 'secret de Noé absent de la tablette');
+    throws(fn () => game($p, $v['id'], ['type' => 'accept', 'playerId' => $noe]), '/pas ta mission/');
+    $pv = json_decode(json_encode($p->playerState($token)), true);
+    check(isset($pv['run']['view']['secrets'][$noe]['text']), 'Noé voit sa mission');
+    check(!isset($pv['run']['view']['secrets'][$lea]), 'Noé ne voit pas celle de Léa');
+    $p->playerAction($token, ['type' => 'accept', 'playerId' => $noe]);
+    throws(fn () => $p->playerAction($token, ['type' => 'startReveal']), '/tablette/');
+});
+
+test('Le dessin qui déraille : chaque joueur ne voit que le wagon précédent, 1 point au wagon choisi', function () {
+    [$p] = app();
+    $v = $p->create(['players' => FAMILY]);
+    $v = cmd($p, $v['id'], ['type' => 'start', 'kind' => 'single', 'games' => ['dessin']]);
+    $total = count($v['run']['view']['outline']);
+    same($total, 4, '3 joueurs : phrase + 3 contributions');
+    $contents = [];
+    for ($i = 0; $i < $total; $i++) {
+        $turn = $v['run']['view']['turn'];
+        same($turn['index'], $i);
+        if ($i === 0) {
+            same($turn['prev'], null);
+            same(count($turn['ideas']), 3);
+        } else {
+            same($turn['prev']['content'], $contents[$i - 1], 'seul le wagon précédent est visible');
+            if ($i > 1) check(strpos(json_encode($v['run']['view'], JSON_UNESCAPED_UNICODE), $contents[0]) === false, 'la phrase de départ n’est plus envoyée');
+        }
+        $content = $turn['kind'] === 'drawing' ? 'data:image/png;base64,iVBORw0KGgo' . $i : ($turn['kind'] === 'phrase' ? 'Un chat qui fait du skate' : "Description $i");
+        $contents[] = $content;
+        $v = game($p, $v['id'], ['type' => 'submit', 'playerId' => $turn['authorId'], 'content' => $content]);
+    }
+    same($v['run']['view']['phase'], 'replay');
+    same(count($v['run']['view']['slots']), 1);
+    throws(fn () => game($p, $v['id'], ['type' => 'derail', 'slot' => 2]), '/Regardez/');
+    for ($i = 0; $i < $total; $i++) $v = game($p, $v['id'], ['type' => 'next']);
+    same($v['run']['view']['phase'], 'vote');
+    throws(fn () => game($p, $v['id'], ['type' => 'derail', 'slot' => 0]), '/passage/');
+    $author = $v['run']['view']['slots'][2]['authorId'];
+    $v = game($p, $v['id'], ['type' => 'derail', 'slot' => 2]);
+    same(totals($v)[$author], 1);
+    same(array_sum(totals($v)), 1);
+});
+
+test('Le dessin qui déraille à 2 joueurs : 4 contributions en alternance', function () {
+    [$p] = app();
+    $v = $p->create(['players' => array_slice(FAMILY, 0, 2)]);
+    $v = cmd($p, $v['id'], ['type' => 'start', 'kind' => 'single', 'games' => ['dessin']]);
+    $outline = $v['run']['view']['outline'];
+    same(array_column($outline, 'kind'), ['phrase', 'drawing', 'text', 'drawing', 'text']);
+    same($outline[0]['authorId'], $outline[2]['authorId']);
+    check($outline[0]['authorId'] !== $outline[1]['authorId'], 'les joueurs alternent');
+});
+
+test('Le plateau disparu : 5 à 10 objets, le retireur ne marque pas, 1 point par bonne réponse', function () {
+    [$p] = app();
+    $v = $p->create(['players' => FAMILY]);
+    [$lea, $noe, $maman] = ids($v);
+    $v = cmd($p, $v['id'], ['type' => 'start', 'kind' => 'single', 'games' => ['plateau']]);
+    same($v['run']['view']['suggested']['count'], 5, 'un enfant joue : 5 objets conseillés');
+    throws(fn () => game($p, $v['id'], ['type' => 'configure', 'objects' => ['a', 'b', 'c', 'd']]), '/entre 5 et 10/');
+    throws(fn () => game($p, $v['id'], ['type' => 'configure', 'objects' => str_split('abcdefghijk')]), '/entre 5 et 10/');
+    throws(fn () => game($p, $v['id'], ['type' => 'configure', 'objects' => ['Clé', 'clé', 'Tasse', 'Gomme', 'Pomme']]), '/même nom/');
+    $v = game($p, $v['id'], ['type' => 'configure', 'objects' => ['Clé', 'Tasse', 'Gomme', 'Pomme', 'Bouchon'], 'rounds' => 2, 'observeSeconds' => 30]);
+    same($v['run']['view']['removerId'], $lea);
+    $v = game($p, $v['id'], ['type' => 'startObserve']);
+    same($v['run']['view']['observeStartedAt'], Clock::now());
+    game($p, $v['id'], ['type' => 'closeEyes']);
+    $v = game($p, $v['id'], ['type' => 'removed', 'index' => 1]);
+    same($v['run']['view']['removedIndex'], null, 'réponse cachée pendant les propositions');
+    throws(fn () => game($p, $v['id'], ['type' => 'guess', 'playerId' => $lea, 'index' => 1]), '/retiré/');
+    game($p, $v['id'], ['type' => 'guess', 'playerId' => $noe, 'index' => 1]);
+    game($p, $v['id'], ['type' => 'guess', 'playerId' => $maman, 'index' => 3]);
+    $v = game($p, $v['id'], ['type' => 'revealAnswer']);
+    same($v['run']['view']['correct'], [$noe]);
+    throws(fn () => game($p, $v['id'], ['type' => 'toggleCorrect', 'playerId' => $lea]), '/ne peut pas/');
+    $v = game($p, $v['id'], ['type' => 'validate']);
+    same($v['run']['view']['phase'], 'roundEnd');
+    $v = game($p, $v['id'], ['type' => 'nextRound']);
+    same($v['run']['view']['removerId'], $noe, 'le retireur tourne');
+    game($p, $v['id'], ['type' => 'startObserve']);
+    game($p, $v['id'], ['type' => 'closeEyes']);
+    game($p, $v['id'], ['type' => 'removed', 'index' => 0]);
+    game($p, $v['id'], ['type' => 'revealAnswer']);
+    game($p, $v['id'], ['type' => 'toggleCorrect', 'playerId' => $lea]);
+    game($p, $v['id'], ['type' => 'toggleCorrect', 'playerId' => $maman]);
+    $v = game($p, $v['id'], ['type' => 'validate']);
+    same($v['run']['finished'], true);
+    same(totals($v), [$lea => 1, $noe => 1, $maman => 1]);
+});
+
+test('Trente secondes pile : écarts cachés jusqu’au dernier, ex æquo récompensés', function () {
+    [$p] = app();
+    $v = $p->create(['players' => array_merge(FAMILY, [['name' => 'Papa', 'age' => 'adulte']])]);
+    [$lea, $noe, $maman, $papa] = ids($v);
+    $v = cmd($p, $v['id'], ['type' => 'start', 'kind' => 'single', 'games' => ['trente']]);
+    $v = game($p, $v['id'], ['type' => 'record', 'playerId' => $lea, 'ms' => 29000]);
+    check(!isset($v['run']['view']['ranking']), 'pas d’écart avant le dernier');
+    throws(fn () => game($p, $v['id'], ['type' => 'record', 'playerId' => $lea, 'ms' => 30000]), '/déjà joué/');
+    throws(fn () => game($p, $v['id'], ['type' => 'record', 'playerId' => $noe, 'ms' => 'vite']), '/invalide/');
+    game($p, $v['id'], ['type' => 'record', 'playerId' => $noe, 'ms' => 31000]);
+    game($p, $v['id'], ['type' => 'record', 'playerId' => $maman, 'ms' => 35000]);
+    $v = game($p, $v['id'], ['type' => 'record', 'playerId' => $papa, 'ms' => 28000]);
+    same($v['run']['view']['phase'], 'results');
+    $winners = $v['run']['view']['winners'];
+    sort($winners);
+    $expected = [$lea, $noe];
+    sort($expected);
+    same($winners, $expected);
+    same(totals($v), [$lea => 2, $noe => 2, $maman => 0, $papa => 0]);
+    same($v['run']['view']['ranking'][0]['gapMs'], 1000);
+});
+
+test('Soirée de 3 jeux : enchaînement, scores cumulés, récapitulatif, sauvegarde', function () {
+    [$p] = app();
+    $v = $p->create(['players' => FAMILY]);
+    [$lea, $noe, $maman] = ids($v);
+    throws(fn () => cmd($p, $v['id'], ['type' => 'start', 'kind' => 'soiree', 'games' => ['trente', 'trente', 'mission']]), '/3 jeux différents/');
+    $v = cmd($p, $v['id'], ['type' => 'start', 'kind' => 'soiree', 'games' => ['trente', 'mission', 'dessin']]);
+    foreach ([[$lea, 30050], [$noe, 25000], [$maman, 33000]] as [$id, $ms]) $v = game($p, $v['id'], ['type' => 'record', 'playerId' => $id, 'ms' => $ms]);
+    $v = cmd($p, $v['id'], ['type' => 'showScores']);
+    same($v['screen'], 'scores');
+    $v = cmd($p, $v['id'], ['type' => 'next']);
+    same($v['run']['gameId'], 'mission');
+    foreach ([$lea, $noe, $maman] as $id) game($p, $v['id'], ['type' => 'accept', 'playerId' => $id]);
+    game($p, $v['id'], ['type' => 'startReveal']);
+    foreach ([true, true, false] as $ok) {
+        game($p, $v['id'], ['type' => 'show']);
+        $v = game($p, $v['id'], ['type' => 'judge', 'success' => $ok]);
+    }
+    $v = cmd($p, $v['id'], ['type' => 'next']);
+    same($v['run']['gameId'], 'dessin');
+    same($v['plan']['index'], 2);
+    throws(fn () => cmd($p, $v['id'], ['type' => 'next']), '/Pas de jeu suivant/');
+    $v = cmd($p, $v['id'], ['type' => 'recap']);
+    same($v['screen'], 'recap');
+    same(count($v['scores']['runs']), 2, 'le dessin abandonné ne compte pas');
+    same(totals($v), [$lea => 4, $noe => 2, $maman => 0]);
+    same((array) json_decode(json_encode($p->get($v['id'])), true)['scores']['totals'], totals($v), 'rechargé depuis la base');
+});
+
+test('Un joueur peut reprendre sur la tablette : le téléphone est déconnecté', function () {
+    [$p] = app();
+    $v = $p->create(['players' => FAMILY]);
+    $noe = $v['players'][1]['id'];
+    $token = $p->join($v['code'], $noe)['token'];
+    same($p->get($v['id'])['players'][1]['device'], 'phone');
+    same($p->get($v['id'])['players'][1]['online'], true);
+    cmd($p, $v['id'], ['type' => 'useTablet', 'playerId' => $noe]);
+    same($p->get($v['id'])['players'][1]['device'], 'tablet');
+    throws(fn () => $p->playerState($token), '/plus relié/');
+});
+
+test('Empreinte de vue : « rien de neuf » quand rien n’a changé', function () {
+    [$p] = app();
+    $v = Parties::withHash($p->create(['players' => FAMILY]));
+    $again = Parties::withHash($p->get($v['id']), $v['h']);
+    same($again['unchanged'] ?? false, true);
+    cmd($p, $v['id'], ['type' => 'start', 'kind' => 'single', 'games' => ['trente']]);
+    $changed = Parties::withHash($p->get($v['id']), $v['h']);
+    check(!isset($changed['unchanged']), 'la vue a changé');
+});
+
+test('Capsule : date d’ouverture un an plus tard, 29 février → 28 février', function () {
+    $d = (new DateTimeImmutable('2026-12-10 20:15:00'))->getTimestamp() * 1000;
+    same(date('Y-m-d H:i', intdiv(Capsule::addOneYear($d), 1000)), '2027-12-10 20:15');
+    $leap = (new DateTimeImmutable('2028-02-29 10:00:00'))->getTimestamp() * 1000;
+    same(date('Y-m-d H:i', intdiv(Capsule::addOneYear($leap), 1000)), '2029-02-28 10:00');
+});
+
+test('Capsule : contenu verrouillé jusqu’à la date fixée par le serveur, photos comprises', function () {
+    [, $c] = app();
+    $s = $c->state(false);
+    same($s['capsule']['status'], 'draft');
+    same($s['opensAtPreview'], Capsule::addOneYear(Clock::now()));
+    $png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    $c->addEntry(false, ['author' => 'Léa', 'kind' => 'message', 'text' => 'Coucou le futur !']);
+    $c->addEntry(false, ['author' => 'Papa', 'kind' => 'photo', 'photo' => $png, 'text' => 'Le sapin']);
+    $s = $c->addEntry(false, ['author' => 'Noé', 'kind' => 'prediction', 'text' => 'Je mesurerai 1,70 m']);
+    same(count($s['capsule']['entries']), 3);
+    check(strpos(json_encode($s, JSON_UNESCAPED_UNICODE), 'Coucou') === false, 'contenu jamais renvoyé avant ouverture');
+    $id = $s['capsule']['id'];
+    $photoId = array_values(array_filter($s['capsule']['entries'], fn ($e) => $e['kind'] === 'photo'))[0]['id'];
+
+    throws(fn () => $c->seal(false, Clock::now()), '/a changé/');
+    $s = $c->seal(false, $s['opensAtPreview']);
+    same($s['capsule']['status'], 'sealed');
+    $opensAt = $s['capsule']['opensAt'];
+    throws(fn () => $c->addEntry(false, ['author' => 'Léa', 'kind' => 'message', 'text' => 'encore']), '/scellée/');
+    throws(fn () => $c->createNew(false), '/déjà scellée/');
+    throws(fn () => $c->content($id), '/verrouillé/');
+    throws(fn () => $c->photo($id, $photoId), '/verrouillée/');
+    Clock::$fixed = $opensAt - 1000;
+    throws(fn () => $c->open(false), '/Patience/');
+    Clock::$fixed = $opensAt;
+    same($c->open(false)['capsule']['status'], 'opened');
+    $content = $c->content($id);
+    same($content['entries'][0]['text'], 'Coucou le futur !');
+    [$file, $type] = $c->photo($id, $photoId);
+    same($type, 'image/png');
+    check(filesize($file) > 50, 'photo enregistrée');
+    $s = $c->createNew(false);
+    same($s['capsule']['status'], 'draft');
+    check($s['capsule']['id'] !== $id, 'nouvelle capsule');
+    same(count($s['archive']), 1);
+    throws(fn () => $c->createNew(false), '/en préparation/');
+});
+
+test('Capsule de démo : distincte de la vraie, ouverture rapide, réinitialisable', function () {
+    [, $c] = app();
+    $c->addEntry(false, ['author' => 'Léa', 'kind' => 'message', 'text' => 'vrai']);
+    $c->seal(false);
+    $d = $c->state(true);
+    same($d['capsule']['status'], 'draft', 'la démo ne touche pas la capsule familiale');
+    same($d['capsule']['isDemo'], true);
+    $c->addEntry(true, ['author' => 'Test', 'kind' => 'message', 'text' => 'démo']);
+    $d = $c->seal(true);
+    same($d['capsule']['opensAt'], Clock::now() + 60000);
+    Clock::$fixed += 60000;
+    same($c->open(true)['capsule']['status'], 'opened');
+    same($c->state(false)['capsule']['status'], 'sealed');
+    $d = $c->resetDemo();
+    same($d['capsule']['status'], 'draft');
+    same(count($d['capsule']['entries']), 0);
+});
+
+echo "\n" . ($count - $failures) . " / $count tests réussis (" . (getenv('ONJOUE_TEST_DB') === 'pgsql' ? 'PostgreSQL' : 'SQLite') . ")\n";
+exit($failures ? 1 : 0);

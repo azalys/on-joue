@@ -1,0 +1,9 @@
+# Utile seulement si l'hébergeur ne permet pas de faire pointer le domaine vers le dossier public/ :
+# tout est alors servi depuis public/, et le code et les données restent inaccessibles.
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteRule ^(src|data|tests)(/|$) - [F,L]
+  RewriteRule ^config(\.example)?\.php$ - [F,L]
+  RewriteCond %{REQUEST_URI} !/public/
+  RewriteRule ^(.*)$ public/$1 [L]
+</IfModule>
