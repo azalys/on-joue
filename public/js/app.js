@@ -9,6 +9,17 @@ const root = document.getElementById('app');
 
 // ---------- accueil ----------
 
+/** « il y a 5 min », « hier », « le 3 décembre ». */
+function since(ms) {
+  const min = Math.round((Date.now() - ms) / 60000);
+  if (min < 1) return 'à l’instant';
+  if (min < 60) return `il y a ${min} min`;
+  const hours = Math.round(min / 60);
+  if (hours < 24) return `il y a ${hours} h`;
+  if (hours < 48) return 'hier';
+  return `le ${new Date(ms).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })}`;
+}
+
 function home(root) {
   const phone = store.get(PHONE_KEY);
   const list = h('div.saved', null, h('p.muted', null, 'Chargement…'));
@@ -57,23 +68,34 @@ function home(root) {
   api('GET', '/api/parties')
     .then((parties) => {
       if (!parties.length) return list.replaceChildren(h('p.muted', null, 'Aucune partie pour l’instant. Elles sont sauvegardées automatiquement.'));
-      list.replaceChildren(...parties.map((p) =>
-        h('div.saved-item', null,
-          btn(h('span', null,
-            h('b', null, `${p.isDemo ? '✨ ' : ''}${p.name}`),
-            h('small', null, `${plural(p.players.length, 'joueur', 'joueurs')} · ${p.players.join(', ')}`),
-            h('small', null, p.status === 'finished' ? 'Terminée' : p.currentGame ? 'Jeu en cours' : 'En pause'),
-          ), () => (location.hash = `#/partie/${p.id}`), ''),
-          btn('🗑️', async () => {
-            if (!(await ask(`Supprimer « ${p.name} » ?`, { yes: 'Supprimer', yesCls: 'red', detail: 'Les scores de cette partie seront effacés.' }))) return;
-            try {
-              await api('DELETE', `/api/parties/${p.id}`);
-              home(root);
-            } catch (e) {
-              toast(e.message, 'error');
-            }
-          }, 'small icon', { 'aria-label': `Supprimer ${p.name}` }),
-        )));
+      list.replaceChildren(...parties.map((p) => {
+        const status = p.status === 'finished' ? ['Terminée', ''] : p.currentGame ? ['Jeu en cours', 'ok'] : ['En pause', 'blue'];
+        return h('div.saved-item', null,
+          h('button.saved-main', { type: 'button', onclick: () => (location.hash = `#/partie/${p.id}`), 'aria-label': `Reprendre ${p.name}` },
+            h('span.saved-icon', { 'aria-hidden': 'true' }, p.isDemo ? '✨' : '🎲'),
+            h('span.saved-text', null,
+              h('b', null, p.name),
+              h('small', null, `${p.players.join(', ')}`),
+              h('span.saved-meta', null, h('span.badge', { class: status[1] }, status[0]), h('small', null, since(p.updatedAt))),
+            ),
+            h('span.saved-go', { 'aria-hidden': 'true' }, '›'),
+          ),
+          h('button.saved-del', {
+            type: 'button',
+            'aria-label': `Supprimer ${p.name}`,
+            title: 'Supprimer',
+            onclick: async () => {
+              if (!(await ask(`Supprimer « ${p.name} » ?`, { yes: 'Supprimer', yesCls: 'red', detail: 'Les scores de cette partie seront effacés.' }))) return;
+              try {
+                await api('DELETE', `/api/parties/${p.id}`);
+                home(root);
+              } catch (e) {
+                toast(e.message, 'error');
+              }
+            },
+          }, '🗑️'),
+        );
+      }));
     })
     .catch((e) => list.replaceChildren(h('p.muted', null, e.message)));
 }

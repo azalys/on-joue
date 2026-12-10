@@ -162,10 +162,50 @@ h1, h2, h3, p { margin: 0; }
 .menu-card b { display: block; font-size: 1.35rem; }
 .menu-card small { display: block; font-weight: 600; font-size: 0.95rem; opacity: 0.8; }
 .saved { display: flex; flex-direction: column; gap: 10px; }
-.saved-item { display: flex; gap: 10px; align-items: center; }
-.saved-item .btn { flex: 1; justify-content: flex-start; text-align: left; min-height: 70px; }
-.saved-item .btn.icon { flex: 0 0 auto; justify-content: center; min-height: 52px; } /* la poubelle garde sa petite taille */
-.saved-item small { display: block; font-weight: 600; color: var(--muted); font-size: 0.85rem; }
+.saved-item {
+  display: flex;
+  align-items: stretch;
+  background: #fffaf3;
+  border: 2px solid var(--line);
+  border-radius: 18px;
+  overflow: hidden;
+  transition: border-color 0.15s, transform 0.06s;
+}
+.saved-item:hover { border-color: #f1c9a8; }
+.saved-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.saved-main:active { background: #fff1e0; }
+.saved-icon { flex: none; width: 46px; height: 46px; border-radius: 14px; background: #fff; display: grid; place-items: center; font-size: 1.5rem; box-shadow: 0 2px 6px rgba(120, 60, 0, 0.08); }
+.saved-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.saved-text b { font-size: 1.1rem; font-weight: 850; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.saved-text small { color: var(--muted); font-weight: 600; font-size: 0.88rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.saved-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; margin-top: 2px; }
+.saved-meta .badge { flex: none; white-space: nowrap; font-size: 0.78rem; padding: 2px 9px; }
+.saved-meta small { white-space: nowrap; overflow: visible; }
+.saved-go { flex: none; font-size: 2rem; line-height: 1; color: var(--primary); font-weight: 900; padding-right: 4px; }
+.saved-del {
+  flex: none;
+  width: 52px;
+  border: 0;
+  border-left: 2px solid var(--line);
+  background: transparent;
+  font-size: 1.15rem;
+  cursor: pointer;
+  opacity: 0.55;
+  touch-action: manipulation;
+}
+.saved-del:hover, .saved-del:focus-visible { opacity: 1; background: #ffe9e9; }
 
 /* ---------- joueurs ---------- */
 .avatar {
