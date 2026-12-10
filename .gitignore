@@ -1,0 +1,12 @@
+# Configuration locale et secrets (jamais dans le dépôt)
+.env
+deploy.env
+
+# Dépendances et fichiers générés
+node_modules/
+vendor/
+*.log
+
+# Système
+.DS_Store
+Thumbs.db
