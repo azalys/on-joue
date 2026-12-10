@@ -649,5 +649,21 @@ test('Le petit bac express : lettre, doublons et réponses hors lettre écartés
     same(totals($v), [$lea => $expectedLea, $noe => 2, $maman => 2], 'points versés à la fin du jeu');
 });
 
+test('Capsule : un scellage par erreur s’annule pendant 24 h, sans rien révéler', function () {
+    [, $c] = app();
+    $c->addEntry(false, ['author' => 'Gwen', 'kind' => 'message', 'text' => 'oups']);
+    $s = $c->seal(false);
+    same($s['capsule']['canUnseal'], true);
+    $s = $c->unseal(false);
+    same($s['capsule']['status'], 'draft');
+    same($s['capsule']['opensAt'], null);
+    same(count($s['capsule']['entries']), 1, 'les souvenirs sont gardés');
+    check(strpos(json_encode($s, JSON_UNESCAPED_UNICODE), 'oups') === false, 'contenu toujours secret');
+    $c->seal(false);
+    Clock::$fixed += OnJoue\Capsule::UNSEAL_MS + 1000;
+    same($c->state(false)['capsule']['canUnseal'], false);
+    throws(fn () => $c->unseal(false), '/Trop tard/');
+});
+
 echo "\n" . ($count - $failures) . " / $count tests réussis (" . (getenv('ONJOUE_TEST_DB') === 'pgsql' ? 'PostgreSQL' : 'SQLite') . ")\n";
 exit($failures ? 1 : 0);

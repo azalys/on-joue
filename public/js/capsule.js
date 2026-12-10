@@ -234,6 +234,18 @@ export function capsuleScreen(root, demo) {
       h('p.muted', null, `${plural(c.entryCount, 'souvenir', 'souvenirs')} à l’intérieur${authors.length ? `, de ${names(authors)}` : ''}.`),
       h('p.small.muted', null, 'La date est gardée par le serveur : changer l’heure de la tablette n’ouvrira pas la capsule.'),
       openBox,
+      c.canUnseal
+        ? h('div.capsule-date', { style: { maxWidth: '560px', background: '#fff3e3' } },
+            h('span', { 'aria-hidden': 'true', style: { fontSize: '1.6rem' } }, '↩️'),
+            h('div', null,
+              h('div.small.muted', null, `Scellée par erreur ? Possible jusqu’au ${fmtDateTime(c.unsealUntil)}.`),
+              btn('Annuler le scellage', async () => {
+                if (await ask('Annuler le scellage ?', { yes: 'Oui, annuler', detail: 'La capsule repart en préparation avec tous ses souvenirs, qui restent secrets.' }))
+                  call('POST', `/api/capsule/unseal${q}`);
+              }, 'small', { style: { marginTop: '6px' } }),
+            ),
+          )
+        : null,
     );
   }
 

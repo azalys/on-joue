@@ -89,6 +89,8 @@ final class Capsule
             'opensAt' => $opensAt,
             'openedAt' => $c['opened_at'] === null ? null : (int) $c['opened_at'],
             'canOpen' => $c['status'] === 'sealed' && Clock::now() >= $opensAt,
+            'canUnseal' => $c['status'] === 'sealed' && Clock::now() - (int) $c['sealed_at'] <= self::UNSEAL_MS,
+            'unsealUntil' => $c['status'] === 'sealed' ? (int) $c['sealed_at'] + self::UNSEAL_MS : null,
             'entryCount' => count($entries),
             // Avant l'ouverture, seuls l'auteur et le type sont visibles : le contenu reste une surprise.
             'entries' => array_map(fn ($e) => ['id' => $e['id'], 'author' => $e['author'], 'kind' => $e['kind'], 'createdAt' => (int) $e['created_at']], $entries),
@@ -175,6 +177,24 @@ final class Capsule
             throw new HttpError(409, 'La date d’ouverture a changé, vérifie-la avant de sceller.', ['opensAt' => $opensAt]);
         }
         Db::run($this->db, "UPDATE capsules SET status = 'sealed', sealed_at = ?, opens_at = ? WHERE id = ? AND status = 'draft'", [$now, $opensAt, $c['id']]);
+        return $this->state($demo);
+    }
+
+    /** Délai pendant lequel un scellage fait par erreur peut être annulé. */
+    public const UNSEAL_MS = 24 * 3600 * 1000;
+
+    /**
+     * Annule un scellage récent (fausse manipulation) : la capsule repart en préparation,
+     * avec ses souvenirs. Rien n'est révélé : en préparation aussi, le contenu reste caché.
+     */
+    public function unseal(bool $demo): array
+    {
+        $c = $this->current($demo);
+        if ($c['status'] !== 'sealed') throw new HttpError(409, 'La capsule n’est pas scellée.');
+        if (Clock::now() - (int) $c['sealed_at'] > self::UNSEAL_MS) {
+            throw new HttpError(403, 'Trop tard : un scellage ne peut être annulé que pendant 24 heures.');
+        }
+        Db::run($this->db, "UPDATE capsules SET status = 'draft', sealed_at = NULL, opens_at = NULL WHERE id = ? AND status = 'sealed'", [$c['id']]);
         return $this->state($demo);
     }
 

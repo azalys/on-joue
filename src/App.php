@@ -163,6 +163,7 @@ final class App
             ['POST', '/capsule/entries', false, fn ($p, $body) => $this->capsule()->addEntry($demo($body), $body)],
             ['DELETE', '/capsule/entries/:id', false, fn ($p, $body) => $this->capsule()->removeEntry($demo($body), $p['id'])],
             ['POST', '/capsule/seal', false, fn ($p, $body) => $this->capsule()->seal($demo($body), $body['expectedOpensAt'] ?? null)],
+            ['POST', '/capsule/unseal', false, fn ($p, $body) => $this->capsule()->unseal($demo($body))],
             ['POST', '/capsule/open', false, fn ($p, $body) => $this->capsule()->open($demo($body))],
             ['POST', '/capsule/new', false, fn ($p, $body) => $this->capsule()->createNew($demo($body))],
             ['POST', '/capsule/demo/reset', false, fn () => $this->capsule()->resetDemo()],
