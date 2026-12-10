@@ -49,8 +49,8 @@ h1, h2, h3, p { margin: 0; }
   gap: 18px;
 }
 .topbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.topbar .grow { flex: 1; min-width: 0; }
-.topbar-title { font-weight: 900; font-size: 1.15rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.topbar .grow { flex: 1 1 150px; min-width: 0; } /* sous 150 px de place, les boutons passent à la ligne */
+.topbar-title { font-weight: 900; font-size: 1.15rem; line-height: 1.2; overflow-wrap: anywhere; }
 .topbar-sub { color: var(--muted); font-size: 0.9rem; }
 .stage {
   flex: 1;
@@ -194,7 +194,8 @@ h1, h2, h3, p { margin: 0; }
   background: #f4ece1;
   font-size: 0.85rem;
   font-weight: 750;
-  white-space: nowrap;
+  max-width: 100%;
+  overflow-wrap: anywhere; /* les longs libellés passent à la ligne au lieu de déborder */
 }
 .badge.ok { background: #dcf6e8; color: var(--green-d); }
 .badge.warn { background: #ffe4e4; color: var(--red-d); }
@@ -267,7 +268,8 @@ textarea.input { min-height: 120px; resize: vertical; font-weight: 600; }
 .game-card .emoji { font-size: 2.8rem; }
 .game-card b { font-size: 1.35rem; }
 .game-card small { font-weight: 600; color: var(--muted); font-size: 0.95rem; }
-.game-card .pts { margin-top: auto; }
+.game-card .pts { margin-top: auto; border-radius: 12px; align-items: flex-start; }
+.game-card { min-width: 0; }
 .game-card .order {
   position: absolute;
   top: 12px;
