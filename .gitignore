@@ -6,6 +6,12 @@ deploy.env
 node_modules/
 *.log
 
+# Données des parties et de la capsule (base SQLite, photos)
+data/
+
+# Captures produites par les tests de bout en bout
+tests/e2e/captures/
+
 # Système
 .DS_Store
 Thumbs.db
