@@ -130,7 +130,35 @@ php_str() {
 echo "  ✔ config.php écrit (lisible par toi seul)"
 
 echo "▶ Base de données"
-remote "cd '$DEPLOY_PATH' && php -r 'require \"src/bootstrap.php\"; \$c = onjoue_config(); OnJoue\\Db::connect(\$c[\"db\"], \$c[\"data_dir\"]); echo \"  ✔ connexion PostgreSQL OK, tables prêtes\", PHP_EOL;'"
+# Le script PHP de vérification est envoyé tel quel (aucune variable du shell dedans).
+if ! remote "cd '$DEPLOY_PATH' && php" <<'PHP'
+<?php
+require 'src/bootstrap.php';
+$c = onjoue_config();
+try {
+    OnJoue\Db::connect($c['db'], $c['data_dir']);
+    echo "  ✔ connexion PostgreSQL OK, tables prêtes", PHP_EOL;
+} catch (Throwable $e) {
+    $msg = preg_replace('/\s+/', ' ', $e->getMessage());
+    echo "  ❌ PostgreSQL refuse la connexion (utilisateur {$c['db']['user']}, base {$c['db']['name']}, serveur {$c['db']['host']})", PHP_EOL;
+    if (stripos($msg, 'password authentication failed') !== false) {
+        echo "     Mot de passe refusé : vérifie DB_PASSWORD et DB_USER dans deploy.env (mot de passe entre apostrophes),", PHP_EOL;
+        echo "     ou réinitialise le mot de passe de l'utilisateur dans l'admin alwaysdata (Bases de données > PostgreSQL > Utilisateurs).", PHP_EOL;
+    } elseif (stripos($msg, 'does not exist') !== false) {
+        echo "     Base ou utilisateur inexistant : vérifie DB_NAME et DB_USER dans l'admin alwaysdata.", PHP_EOL;
+    } elseif (stripos($msg, 'permission denied') !== false) {
+        echo "     Droits manquants : donne à cet utilisateur l'accès à la base dans l'admin alwaysdata.", PHP_EOL;
+    } else {
+        echo "     Détail : $msg", PHP_EOL;
+    }
+    exit(1);
+}
+PHP
+then
+  echo "❌ Les fichiers sont en ligne, mais le site ne pourra pas fonctionner tant que la base refuse la connexion."
+  echo "   Corrige deploy.env puis relance ./deploy.sh."
+  exit 1
+fi
 
 if [ -n "${SITE_URL:-}" ] && command -v curl >/dev/null 2>&1; then
   echo "▶ Vérification de $SITE_URL"
