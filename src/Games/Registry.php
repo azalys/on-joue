@@ -17,6 +17,7 @@ final class Registry
             foreach ([
                 new Mission(), new Dessin(), new Plateau(), new Trente(),
                 new Mime(), new Categorie(), new Interdit(), new MemeIdee(), new Combien(), new Piege(),
+                new Fredonne(), new QuiLaDit(), new PetitBac(),
             ] as $g) {
                 self::$games[$g->meta()['id']] = $g;
             }

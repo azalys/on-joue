@@ -1,0 +1,7 @@
+# Toujours revérifier l'interface auprès du serveur (réponse « 304 inchangé » si rien n'a bougé) :
+# après une mise en ligne, tout le monde reçoit la nouvelle version, même derrière Cloudflare.
+<IfModule mod_headers.c>
+  <FilesMatch "\.(html|css|js|webmanifest|svg)$">
+    Header set Cache-Control "no-cache"
+  </FilesMatch>
+</IfModule>

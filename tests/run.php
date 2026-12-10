@@ -567,5 +567,87 @@ test('Question piège : 20 secondes, mot adapté à l’âge, 2 points si le jou
     same(totals($v), $points);
 });
 
+test('Fredonne-moi ça : titre secret selon l’âge, 30 s, 1 point à qui fredonne et à qui trouve', function () {
+    [$p] = app();
+    $v = $p->create(['players' => FAMILY]);
+    [$lea] = ids($v);
+    $v = cmd($p, $v['id'], ['type' => 'start', 'kind' => 'single', 'games' => ['fredonne']]);
+    $points = array_fill_keys(ids($v), 0);
+    for ($i = 0; $i < 3; $i++) {
+        $view = $v['run']['view'];
+        same($view['seconds'], 30);
+        if ($view['actorId'] === $lea) check(in_array($view['card']['word'], OnJoue\Content\Cards::FREDONNE['enfant'], true), 'comptine pour Léa');
+        game($p, $v['id'], ['type' => 'start']);
+        $guesser = array_values(array_diff(ids($v), [$view['actorId']]))[0];
+        $points[$view['actorId']]++; $points[$guesser]++;
+        $v = game($p, $v['id'], ['type' => 'result', 'guesserId' => $guesser]);
+    }
+    same(totals($v), $points);
+});
+
+test('Qui l’a dit ? : anecdotes secrètes, auteur caché jusqu’à la révélation, points', function () {
+    [$p] = app();
+    $v = $p->create(['players' => FAMILY]);
+    [$lea, $noe, $maman] = ids($v);
+    $token = $p->join($v['code'], $noe)['token'];
+    $v = cmd($p, $v['id'], ['type' => 'start', 'kind' => 'single', 'games' => ['quiladit']]);
+    check(isset($v['run']['view']['prompts'][$lea]) && !isset($v['run']['view']['prompts'][$noe]), 'idée de Noé seulement sur son téléphone');
+    throws(fn () => game($p, $v['id'], ['type' => 'write', 'playerId' => $lea, 'text' => 'Ah']), '/petite phrase/');
+    game($p, $v['id'], ['type' => 'write', 'playerId' => $lea, 'text' => 'J’ai déjà mangé un ver de terre.']);
+    throws(fn () => game($p, $v['id'], ['type' => 'write', 'playerId' => $noe, 'text' => 'Texte écrit à la place de Noé']), '/pas ton tour/');
+    $p->playerAction($token, ['type' => 'write', 'playerId' => $noe, 'text' => 'Je sais jongler avec trois oranges.']);
+    $v = game($p, $v['id'], ['type' => 'write', 'playerId' => $maman, 'text' => 'J’ai chanté à la télévision en 1995.']);
+    same($v['run']['view']['phase'], 'guess');
+    $points = array_fill_keys(ids($v), 0);
+    for ($i = 0; $i < 3; $i++) {
+        same($v['run']['view']['authorId'], null, 'auteur caché avant la révélation');
+        $v = game($p, $v['id'], ['type' => 'reveal']);
+        $author = $v['run']['view']['authorId'];
+        throws(fn () => game($p, $v['id'], ['type' => 'toggle', 'playerId' => $author]), '/ne peut pas/');
+        if ($i === 0) { // personne ne trouve : 1 point pour l'auteur
+            $points[$author]++;
+        } else {
+            $finder = array_values(array_diff(ids($v), [$author]))[0];
+            game($p, $v['id'], ['type' => 'toggle', 'playerId' => $finder]);
+            $points[$finder]++;
+        }
+        $v = game($p, $v['id'], ['type' => 'next']);
+    }
+    same($v['run']['finished'], true);
+    same(totals($v), $points);
+});
+
+test('Le petit bac express : lettre, doublons et réponses hors lettre écartés, refus de l’hôte', function () {
+    [$p] = app();
+    $v = $p->create(['players' => FAMILY]);
+    [$lea, $noe, $maman] = ids($v);
+    $v = cmd($p, $v['id'], ['type' => 'start', 'kind' => 'single', 'games' => ['petitbac']]);
+    same($v['run']['view']['seconds'], 60, 'un enfant joue : 60 secondes');
+    same(count($v['run']['view']['categories']), 3);
+    $L = $v['run']['view']['letter'];
+    $w = fn ($x) => $L . $x;
+    game($p, $v['id'], ['type' => 'submit', 'playerId' => $lea, 'answers' => [$w('abc'), 'Zzz', '']]);
+    check(!isset($p->get($v['id'])['run']['view']['answers']), 'réponses secrètes pendant l’écriture');
+    game($p, $v['id'], ['type' => 'submit', 'playerId' => $noe, 'answers' => ['l’' . $w('ABC'), $w('xyz'), $w('n')]]);
+    throws(fn () => game($p, $v['id'], ['type' => 'submit', 'playerId' => $noe, 'answers' => ['a', 'b', 'c']]), '/déjà envoyées/');
+    $v = game($p, $v['id'], ['type' => 'submit', 'playerId' => $maman, 'answers' => [$w('def'), $w('uvw'), $w('m')]]);
+    same($v['run']['view']['phase'], 'check');
+    $st = $v['run']['view']['statuses'];
+    same($st[$lea], ['dup', $L === 'Z' ? 'ok' : 'letter', 'empty']);
+    same($st[$noe], ['dup', 'ok', 'ok']);
+    $v = game($p, $v['id'], ['type' => 'toggle', 'playerId' => $maman, 'index' => 2]); // l'hôte refuse une réponse
+    same($v['run']['view']['statuses'][$maman][2], 'refused');
+    $v = game($p, $v['id'], ['type' => 'validate']);
+    $expectedLea = $L === 'Z' ? 1 : 0;
+    same((array) $v['run']['view']['tally'], array_filter([$lea => $expectedLea, $noe => 2, $maman => 2]));
+    $first = $v['run']['view']['letter'];
+    $v = game($p, $v['id'], ['type' => 'nextRound']);
+    check($v['run']['view']['letter'] !== $first, 'nouvelle lettre');
+    foreach ([$lea, $noe, $maman] as $id) $v = game($p, $v['id'], ['type' => 'submit', 'playerId' => $id, 'answers' => ['', '', '']]);
+    $v = game($p, $v['id'], ['type' => 'validate']);
+    same($v['run']['finished'], true);
+    same(totals($v), [$lea => $expectedLea, $noe => 2, $maman => 2], 'points versés à la fin du jeu');
+});
+
 echo "\n" . ($count - $failures) . " / $count tests réussis (" . (getenv('ONJOUE_TEST_DB') === 'pgsql' ? 'PostgreSQL' : 'SQLite') . ")\n";
 exit($failures ? 1 : 0);

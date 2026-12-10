@@ -417,8 +417,72 @@ try {
     }
   }
   await finishGame('piege');
-  const after6 = await getJson(`/parties/${(await getJson('/parties'))[0].id}`);
-  assert.equal(after6.scores.runs.length, 10, 'les 4 premiers jeux + les 6 nouveaux sont comptés');
+
+  step('Jeu seul : Fredonne-moi ça');
+  await startGame('Fredonne-moi ça');
+  for (let turn = 0; turn < 3; turn++) {
+    await tablet.waitForTimeout(400);
+    if (await tablet.getByRole('button', { name: /C’est moi/ }).count()) {
+      await tap(tablet, /C’est moi/);
+      await tablet.getByText(/fredonn/i).first().waitFor({ timeout: 5000 });
+      await tap(tablet, /Je suis prêt/);
+    } else {
+      await phone.getByText(/fredonn/i).first().waitFor({ timeout: 5000 });
+      await tap(phone, /Je suis prêt/);
+    }
+    await see(tablet, 'Qui a reconnu la chanson ?');
+    await tablet.locator('.object-grid .btn').first().click();
+    await tablet.waitForTimeout(300);
+  }
+  await finishGame('fredonne');
+
+  step('Jeu seul : Qui l’a dit ? (anecdote secrète sur le téléphone)');
+  await startGame('Qui l’a dit');
+  const anecdotes = { Léa: 'J’ai déjà caché un escargot dans ma poche.', Maman: 'J’ai fait du théâtre au collège.' };
+  for (let n = 0; n < 2; n++) {
+    const who = await tablet.getByRole('button', { name: /C’est moi/ }).first().textContent();
+    const name = who.includes('Léa') ? 'Léa' : 'Maman';
+    await tap(tablet, /C’est moi/);
+    await tablet.getByPlaceholder('Ton anecdote vraie…').fill(anecdotes[name]);
+    if (n === 0) await shot(tablet, 'quiladit-ecriture');
+    await tap(tablet, /Glisser mon anecdote/);
+  }
+  await phone.getByPlaceholder('Ton anecdote vraie…').fill('Je sais jongler avec trois oranges.');
+  await tap(phone, /Glisser mon anecdote/);
+  for (let i = 0; i < 3; i++) {
+    await tap(tablet, /Révéler l’auteur/);
+    if (i === 0) await shot(tablet, 'quiladit-revelation');
+    if (i > 0) await tablet.locator('.object-grid .btn').first().click();
+    await tablet.waitForTimeout(300);
+    await tap(tablet, /Valider|Personne n’a trouvé/);
+  }
+  await finishGame('quiladit');
+
+  step('Jeu seul : Le petit bac express (réponses secrètes, doublons écartés)');
+  await startGame('Le petit bac express');
+  for (let round = 1; round <= 2; round++) {
+    const letter = async (page) => (await page.locator('.countdown').first().textContent()).trim();
+    for (let n = 0; n < 2; n++) {
+      await tap(tablet, /C’est moi/);
+      const L = await letter(tablet);
+      const inputs = tablet.locator('label.col input');
+      await inputs.nth(0).fill(`${L}rbre`);
+      await inputs.nth(1).fill(`${L}ouette${n}`);
+      if (round === 1 && n === 0) await shot(tablet, 'petitbac-grille');
+      await tap(tablet, /J’ai fini/);
+    }
+    await see(phone, 'Un mot qui commence par');
+    const L = await letter(phone);
+    await phone.locator('label.col input').nth(0).fill(`${L}rbre`);
+    await tap(phone, /J’ai fini/);
+    await see(tablet, 'on vérifie');
+    if (round === 1) await shot(tablet, 'petitbac-verification');
+    await tap(tablet, /Valider les points/);
+    if (round === 1) await tap(tablet, /Nouvelle manche/);
+  }
+  await finishGame('petitbac');
+  const after13 = await getJson(`/parties/${(await getJson('/parties'))[0].id}`);
+  assert.equal(after13.scores.runs.length, 13, 'les 13 jeux sont comptés');
   const totals = await getJson('/parties');
   assert.equal(totals.length, 1);
 
@@ -526,7 +590,7 @@ try {
   assert.equal(after.players.length, 3);
   assert.equal((await getJson('/capsule?demo=1')).archive.length, 1, 'capsule de démo ouverte conservée');
   await tablet.goto(`${BASE}/#/partie/${totals[0].id}`);
-  await see(tablet, 'Après « Question piège »');
+  await see(tablet, 'Après « Le petit bac express »');
   await see(phone, 'Ajouter un souvenir');
 
   assert.deepEqual(errors, [], 'aucune erreur JavaScript');

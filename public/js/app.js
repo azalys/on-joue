@@ -16,7 +16,7 @@ function home(root) {
   mount(root, h('div.screen', null,
     familyBar,
     h('div.home-hero', null,
-      h('div.logo', null, 'On joue ', h('span', null, '!')),
+      h('div.logo', null, h('img.logo-icon', { src: 'logo.svg', alt: '' }), 'On joue ', h('span', null, '!')),
       h('p.lead', { style: { margin: '10px auto 0' } }, 'La boîte à mini-jeux des soirées en famille. La tablette au centre, les téléphones en renfort.'),
     ),
     phone
@@ -156,7 +156,7 @@ function familyScreen(root) {
     const onEnter = (e) => e.key === 'Enter' && submit();
     mount(root, h('div.screen', null,
       h('div.stage', null,
-        h('div.logo', null, 'On joue ', h('span', null, '!')),
+        h('div.logo', null, h('img.logo-icon', { src: 'logo.svg', alt: '' }), 'On joue ', h('span', null, '!')),
         h('div.seg', { role: 'tablist', style: { maxWidth: '520px' } },
           h('button', { type: 'button', class: login ? 'on' : '', onclick: () => ((state.mode = 'login'), render()) }, '🔑 J’ai déjà ma famille'),
           h('button', { type: 'button', class: login ? '' : 'on', onclick: () => ((state.mode = 'signup'), render()) }, '✨ Créer ma famille'),

@@ -12,5 +12,8 @@ import * as interdit from './interdit.js';
 import * as memeidee from './memeidee.js';
 import * as combien from './combien.js';
 import * as piege from './piege.js';
+import * as fredonne from './fredonne.js';
+import * as quiladit from './quiladit.js';
+import * as petitbac from './petitbac.js';
 
-export const SCREENS = { mission, dessin, plateau, trente, mime, categorie, interdit, memeidee, combien, piege };
+export const SCREENS = { mission, dessin, plateau, trente, mime, categorie, interdit, memeidee, combien, piege, fredonne, quiladit, petitbac };

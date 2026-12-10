@@ -89,6 +89,7 @@ h1, h2, h3, p { margin: 0; }
 /* ---------- textes ---------- */
 .logo { font-size: clamp(2.6rem, 8vw, 4.6rem); font-weight: 950; letter-spacing: -0.02em; line-height: 1; }
 .logo span { color: var(--primary); }
+.logo-icon { height: 0.9em; width: auto; vertical-align: -0.08em; margin-right: 0.25em; border-radius: 0.22em; box-shadow: 0 6px 16px rgba(242, 69, 44, 0.25); }
 .title { font-size: clamp(1.8rem, 4.6vw, 3rem); font-weight: 900; line-height: 1.1; }
 .big-text { font-size: clamp(1.5rem, 3.8vw, 2.4rem); font-weight: 850; line-height: 1.2; }
 .lead { font-size: clamp(1.1rem, 2.6vw, 1.4rem); color: var(--muted); max-width: 640px; }

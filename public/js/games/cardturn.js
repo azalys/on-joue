@@ -3,11 +3,22 @@
 import { h, btn, nextBtn, avatar, byAge, ask } from '../ui.js';
 import { countdown, playerButtons, tallyList, nameOf } from './common.js';
 
+// Textes propres à chaque jeu de carte.
+const KINDS = {
+  mime: {
+    emoji: '🎭', verb: 'mime', guess: 'Criez vos idées ! Qui a trouvé ?',
+    label: (age) => byAge(age, { enfant: 'Mime ce mot, sans parler 🤫', ado: 'À mimer, sans un son', adulte: 'À mimer, sans un mot' }),
+  },
+  interdit: { emoji: '🚫', verb: 'fait deviner', guess: 'Qui a trouvé le mot ?', label: () => 'Fais deviner…' },
+  fredonne: {
+    emoji: '🎵', verb: 'fredonne', guess: 'Qui a reconnu la chanson ?',
+    label: (age) => byAge(age, { enfant: 'Fredonne cette chanson, sans les paroles 🤫', ado: 'À fredonner, sans les paroles', adulte: 'À fredonner, sans les paroles' }),
+  },
+};
+
 function cardBox(card, player, kind) {
   return h('div.secret-card', null,
-    h('div.label', null, kind === 'mime'
-      ? byAge(player.age, { enfant: 'Mime ce mot, sans parler 🤫', ado: 'À mimer, sans un son', adulte: 'À mimer, sans un mot' })
-      : 'Fais deviner…'),
+    h('div.label', null, KINDS[kind].label(player.age)),
     h('div.mission', null, card.word),
     card.forbidden?.length
       ? h('div', { style: { marginTop: '10px' } },
@@ -47,7 +58,7 @@ function readyCard(ctx, v, player, kind) {
 }
 
 export function makeScreens(kind) {
-  const verb = kind === 'mime' ? 'mime' : 'fait deviner';
+  const { verb, emoji, guess } = KINDS[kind];
 
   function host(ctx) {
     const v = ctx.view;
@@ -79,7 +90,7 @@ export function makeScreens(kind) {
       header,
       h('div.row.center', null, avatar(actor), h('div.title', null, `${actor.name} ${verb} !`)),
       countdown(ctx, v.startedAt, v.seconds, { key: `t-${v.index}` }),
-      h('p.lead', null, kind === 'mime' ? 'Criez vos idées ! Qui a trouvé ?' : 'Qui a trouvé le mot ?'),
+      h('p.lead', null, guess),
       playerButtons(ctx, [actor.id], (id) => result(id), 'green'),
       h('div.actions', null,
         btn('Personne n’a trouvé', async () => {
@@ -101,8 +112,8 @@ export function makeScreens(kind) {
     }
     const actor = ctx.player(v.actorId);
     return h('div.stage', null,
-      h('div.emoji-xl', null, kind === 'mime' ? '🎭' : '🚫'),
-      h('div.title', null, v.phase === 'playing' ? `Devine ce que ${actor.name} ${kind === 'mime' ? 'mime' : 'fait deviner'} !` : `C’est au tour de ${actor.name}`),
+      h('div.emoji-xl', null, emoji),
+      h('div.title', null, v.phase === 'playing' ? `Devine ce que ${actor.name} ${verb} !` : `C’est au tour de ${actor.name}`),
       v.phase === 'playing' ? countdown(ctx, v.startedAt, v.seconds) : h('p.lead', null, 'Prépare-toi à deviner 👀'),
     );
   }
